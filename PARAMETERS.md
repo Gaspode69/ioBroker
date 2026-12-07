@@ -152,6 +152,13 @@ Uses the same parameters as `iob diag` above.
 
 On Windows the installed `diagWindows.js` is invoked by `iob diag`. It provides equivalent Windows-native
 checks for the operating system, disks, memory, processes, ioBroker service, listening ports and logs.
+It also checks npm dependencies and recommended major versions, lists COM devices, and reports
+instance starts, confirmed restart loops and NUL bytes in logs. No interactive input is required.
+Both plain and gzip-compressed dated logs are analysed; aliases to the same file are counted once.
+Reads are limited to 32 MiB per file (last part of plain logs, first part of decompressed gzip logs).
+Gzip files larger than 32 MiB compressed and unreadable files are skipped and reported. Counts cover
+only the analysed samples; they are not full-history totals when files are sampled or skipped.
+External commands have timeouts; an unavailable npm check is reported as unavailable.
 
 ## Maintenance Commands
 

@@ -1,0 +1,82 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { test } = require('node:test');
+
+test('diagnostic output reports npm problems, COM devices and loop instances with masked addresses', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iob-diag-output-'));
+    t.after(() => {
+        assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+        assert.ok(path.basename(root).startsWith('iob-diag-output-'));
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+    for (const dir of ['iobroker-data', 'node_modules/iobroker.js-controller', 'log', 'tools/node_modules/npm/bin']) {
+        fs.mkdirSync(path.join(root, dir), { recursive: true });
+    }
+    fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/iobroker.js'), '');
+    fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/package.json'), '{"version":"8.0.0"}');
+    for (const tool of ['npm', 'npx']) fs.writeFileSync(path.join(root, `tools/node_modules/npm/bin/${tool}-cli.js`), '');
+    fs.writeFileSync(path.join(root, 'versions.json'), '{"nodeJsRecommended":24,"npmRecommended":11}');
+    fs.writeFileSync(path.join(root, 'log/iobroker.current.log'), [
+        '2026-12-07 - error: zigbee.0 (123) failed at 192.168.1.23',
+        '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
+        '',
+    ].join('\n'));
+    const preload = path.join(root, 'fixture.cjs');
+    fs.writeFileSync(preload, `
+const path = require('node:path');
+require('node:child_process').spawnSync = (command, args) => {
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (/where\\.exe$/i.test(command)) return ok(path.join(process.cwd(), 'tools', args[0]));
+    if (/powershell\\.exe$/i.test(command)) {
+        const script = args.at(-1);
+        if (script.includes('Win32_PnPEntity')) return ok('{"Devices":[{"Name":"USB Serial (COM3)","Status":"OK"}]}');
+        if (script.includes('CurrentVersion') && script.includes('BuildNumber')) return ok('{"Caption":"Windows 11","BuildNumber":"26100"}');
+        if (script.includes('SystemManufacturer')) return ok('{}');
+        return ok('[]');
+    }
+    if (/npm-cli\\.js$/.test(args[0])) {
+        if (args.includes('ls') && process.env.IOB_DIAG_FIXTURE_NPM_UNAVAILABLE) return { status: null, error: new Error('timeout'), stdout: '', stderr: '' };
+        if (args.includes('ls')) return { status: 1, stdout: JSON.stringify({ problems: ['missing: example@1, required by 192.168.1.23'] }), stderr: 'ELSPROBLEMS' };
+        return ok('11.0.0');
+    }
+    if (/npx-cli\\.js$/.test(args[0])) return ok('11.0.0');
+    if (/iobroker\\.js$/.test(args[0])) {
+        if (args[1] === 'status') return ok('ioBroker is running on this host.');
+        if (args[1] === 'object') return ok('{"native":{"auth":true}}');
+        return ok('');
+    }
+    return ok('');
+};
+`);
+    const script = path.resolve(__dirname, '../install/windows/diagWindows.js');
+    const execute = (options, extraEnv = {}) => spawnSync(process.execPath, ['--require', preload, script, 'diag', ...options], {
+        cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, ...extraEnv },
+    });
+    const full = execute([]);
+    assert.equal(full.status, 0, full.stderr);
+    assert.match(full.stdout, /missing: example@1/);
+    assert.match(full.stdout, /USB Serial \(COM3\)/);
+    assert.match(full.stdout, /Restart loops detected by js-controller/);
+    assert.match(full.stdout, /zigbee\.0/);
+    assert.match(full.stdout, /192\.168\.1\.xxx/);
+    assert.doesNotMatch(full.stdout, /192\.168\.1\.23/);
+
+    const summary = execute(['--summary']);
+    assert.equal(summary.status, 0, summary.stderr);
+    assert.match(summary.stdout, /npm dependency problems\s*: 1/);
+    assert.match(summary.stdout, /zigbee\.0\s*: 1/);
+    assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
+
+    const unmasked = execute(['--unmask']);
+    assert.equal(unmasked.status, 0, unmasked.stderr);
+    assert.match(unmasked.stdout, /192\.168\.1\.23/);
+
+    const unavailable = execute(['--summary'], { IOB_DIAG_FIXTURE_NPM_UNAVAILABLE: '1' });
+    assert.equal(unavailable.status, 0, unavailable.stderr);
+    assert.match(unavailable.stdout, /npm dependency problems\s*: unavailable/);
+});
