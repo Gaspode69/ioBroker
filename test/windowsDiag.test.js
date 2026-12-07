@@ -41,5 +41,9 @@ test('Windows diagnostics produces and saves a summary', { skip: process.platfor
     assert.ok(report);
     assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
     t.after(() => fs.unlinkSync(report));
-    assert.equal(fs.readFileSync(report, 'utf8'), result.stdout);
+    const footer = `Diagnostic report: ${report}\n`;
+    assert.ok(result.stdout.endsWith(footer));
+    const saved = fs.readFileSync(report, 'utf8');
+    assert.equal(saved, result.stdout.slice(0, -footer.length));
+    assert.ok(!saved.includes(report));
 });

@@ -213,12 +213,13 @@ function createReport() {
         return { close() {} };
     }
 
-    function close() {
+    function close(announce = false) {
         for (const method of Object.keys(original)) console[method] = original[method];
         if (handle != null) {
             const opened = handle;
             handle = undefined;
             fs.closeSync(opened);
+            if (announce) original.log(l(`Diagnostic report: ${reportPath}`, `Diagnosebericht: ${reportPath}`));
         }
     }
     for (const method of Object.keys(original)) {
@@ -233,11 +234,10 @@ function createReport() {
             }
         };
     }
-    console.log(l(`Diagnostic report: ${reportPath}`, `Diagnosebericht: ${reportPath}`));
     if (hasInstallation && path.dirname(reportPath) === tempDir) {
         console.warn(l('The installation log directory is not writable; the report is saved in the temporary directory.', 'Das Logverzeichnis der Installation ist nicht beschreibbar; der Bericht wird im temporären Verzeichnis gespeichert.'));
     }
-    return { close };
+    return { close: () => close(true) };
 }
 
 function heading(label) {

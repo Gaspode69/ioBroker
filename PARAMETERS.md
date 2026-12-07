@@ -160,7 +160,8 @@ Gzip files larger than 32 MiB compressed and unreadable files are skipped and re
 only the analysed samples; they are not full-history totals when files are sampled or skipped.
 External commands have timeouts; an unavailable npm check is reported as unavailable.
 Windows diagnostics automatically saves the same output shown in the console to a new UTF-8 file,
-`log/iob-diag-<UTC-timestamp>-<pid>.txt`, and prints its full path at startup. This also applies to
+`log/iob-diag-<UTC-timestamp>-<pid>.txt`, and prints its full path as the final console line.
+That path line is not included in the report file. This also applies to
 `--summary`; `--unmask` affects both console and file output. Existing reports are retained.
 If the installation's log directory is not writable, the report is saved under `%TEMP%\iobroker-diag`.
 If no report can be written, a warning is shown and the console diagnosis continues.

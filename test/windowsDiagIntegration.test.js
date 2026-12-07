@@ -74,16 +74,20 @@ require('node:child_process').spawnSync = (command, args) => {
             cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, ...extraEnv },
         });
         if (extraEnv.IOB_DIAG_FIXTURE_REPORT_FAIL !== 'all') {
-            const report = /^Diagnostic report: (.+)$/m.exec(result.stdout)?.[1].trim();
+            const label = options.includes('--de') ? 'Diagnosebericht' : 'Diagnostic report';
+            const report = new RegExp(`^${label}: (.+)$`, 'm').exec(result.stdout)?.[1].trim();
             assert.ok(report, result.stderr);
+            const footer = `${label}: ${report}\n`;
+            assert.ok(result.stdout.endsWith(footer), 'Report path must be the final console line');
             const saved = fs.readFileSync(report, 'utf8');
+            assert.ok(!saved.includes(report), 'Report path must not appear in the report file');
             if (extraEnv.IOB_DIAG_FIXTURE_REPORT_FAIL === 'local') {
                 assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
                 assert.ok(saved.includes(result.stderr.trim()));
                 t.after(() => fs.unlinkSync(report));
             } else {
                 assert.equal(path.dirname(report), path.join(root, 'log'));
-                assert.equal(saved, result.stdout, 'Report must contain the same output as the console');
+                assert.equal(saved, result.stdout.slice(0, -footer.length), 'Report must contain the console output without its path footer');
             }
         }
         return result;
@@ -102,6 +106,10 @@ require('node:child_process').spawnSync = (command, args) => {
     assert.match(summary.stdout, /npm dependency problems\s*: 1/);
     assert.match(summary.stdout, /zigbee\.0\s*: 1/);
     assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
+
+    const germanSummary = execute(['--summary', '--de']);
+    assert.equal(germanSummary.status, 0, germanSummary.stderr);
+    assert.match(germanSummary.stdout, /ZUSAMMENFASSUNG/);
 
     const unmasked = execute(['--unmask']);
     assert.equal(unmasked.status, 0, unmasked.stderr);
