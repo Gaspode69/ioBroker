@@ -22,6 +22,7 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
     for (const tool of ['npm', 'npx']) fs.writeFileSync(path.join(root, `tools/node_modules/npm/bin/${tool}-cli.js`), '');
     fs.writeFileSync(path.join(root, 'versions.json'), '{"nodeJsRecommended":24,"npmRecommended":11}');
     fs.writeFileSync(path.join(root, 'log/iobroker.current.log'), [
+        '2026-12-07 - info: host.test iobroker.js-controller version 8.0.0 js-controller starting',
         '2026-12-07 - error: zigbee.0 (123) failed at 192.168.1.23',
         '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
         '',
@@ -46,6 +47,10 @@ require('node:child_process').spawnSync = (command, args) => {
     }
     if (/npx-cli\\.js$/.test(args[0])) return ok('11.0.0');
     if (/iobroker\\.js$/.test(args[0])) {
+        if (process.env.IOB_DIAG_FIXTURE_STOPPED) {
+            if (args[1] !== 'status') throw new Error('Stopped controller must not receive live queries');
+            return { status: 1, stdout: 'ioBroker is not running on this host.', stderr: '' };
+        }
         if (args[1] === 'status') return ok('ioBroker is running on this host.');
         if (args[1] === 'object') return ok('{"native":{"auth":true}}');
         return ok('');
@@ -79,4 +84,11 @@ require('node:child_process').spawnSync = (command, args) => {
     const unavailable = execute(['--summary'], { IOB_DIAG_FIXTURE_NPM_UNAVAILABLE: '1' });
     assert.equal(unavailable.status, 0, unavailable.stderr);
     assert.match(unavailable.stdout, /npm dependency problems\s*: unavailable/);
+
+    for (const options of [[], ['--summary']]) {
+        const stopped = execute(options, { IOB_DIAG_FIXTURE_STOPPED: '1' });
+        assert.equal(stopped.status, 0, stopped.stderr);
+        assert.match(stopped.stdout, /js-controller running\s*: not running/);
+        assert.doesNotMatch(stopped.stdout, /is still running|js-controller running\s*: 8\.0\.0/);
+    }
 });

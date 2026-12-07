@@ -596,7 +596,9 @@ async function main() {
     const npmTreeProblems = hasIobInstallation ? getNpmTree() : null;
     const serialDevices = hasIobInstallation ? getSerialDevices() : [];
     const hostObjectControllerVersion = /version:\s*([^,\s)]+)/i.exec(hostsResult.stdout)?.[1] || null;
-    const runningControllerVersion = logAnalysis.controllerVersion || hostObjectControllerVersion;
+    const runningControllerVersion = queryLiveIob ? (logAnalysis.controllerVersion || hostObjectControllerVersion) : null;
+    const controllerStopped = !queryLiveIob && (service.details?.State === 'Stopped' || /\bnot running\b/i.test(statusResult.stdout));
+    const runningControllerLabel = runningControllerVersion || (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
     const adapterUpdateResult = queryLiveIob ? iob(['update', summaryOnly ? '-u' : '-i'], 20000) : notRunningResult;
     const pendingIobUpdates = adapterUpdateResult.ok
@@ -724,7 +726,7 @@ async function main() {
         line('npm / npx', `${npmResult.stdout || 'not found'} / ${npxResult.stdout || 'not found'}`);
         line(l('npm dependency problems', 'npm-Abhängigkeitsprobleme'), npmTreeProblems == null ? l('unavailable', 'nicht verfügbar') : npmTreeProblems.length);
         line(l('js-controller installed', 'js-controller installiert'), controllerVersion || l('not found', 'nicht gefunden'));
-        line(l('js-controller running', 'js-controller aktiv'), runningControllerVersion || l('unknown', 'unbekannt'));
+        line(l('js-controller running', 'js-controller aktiv'), runningControllerLabel);
         line(l('ioBroker service', 'ioBroker-Dienst'), service.details
             ? `${localizedServiceValue(service.details.State)}, ${localizedServiceValue(service.details.StartMode)}`
             : l('not found', 'nicht gefunden'));
@@ -918,7 +920,7 @@ async function main() {
     console.log('\nHosts:');
     console.log(mask(hostsResult.stdout || hostsResult.stderr || 'not available'));
     line('js-controller installed', controllerVersion || 'not found');
-    line('js-controller running', runningControllerVersion || 'unknown');
+    line(l('js-controller running', 'js-controller aktiv'), runningControllerLabel);
     if (controllerVersion && runningControllerVersion && controllerVersion !== runningControllerVersion) {
         console.log(german
             ? `WARNUNG: Installiert ist js-controller ${controllerVersion}, aktiv läuft noch ${runningControllerVersion}. ioBroker neu starten.`
