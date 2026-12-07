@@ -159,6 +159,10 @@ Reads are limited to 32 MiB per file (last part of plain logs, first part of dec
 Gzip files larger than 32 MiB compressed and unreadable files are skipped and reported. Counts cover
 only the analysed samples; they are not full-history totals when files are sampled or skipped.
 External commands have timeouts; an unavailable npm check is reported as unavailable.
+IPv6 addresses, including scoped addresses and addresses in URLs, are masked unless `--unmask`
+is used; unspecified `::` and loopback `::1` remain readable. The running controller version comes
+from the matching local live host; unavailable host information is shown as unknown rather than
+inferred from historical startup logs.
 Windows diagnostics automatically saves the same output shown in the console to a new UTF-8 file,
 `log/iob-diag-<UTC-timestamp>-<pid>.txt`, and prints its full path as the final console line.
 That path line is not included in the report file. This also applies to

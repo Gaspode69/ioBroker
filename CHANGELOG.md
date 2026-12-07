@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics masks IPv6 addresses and obtains the running controller version from the matching live host instead of historical or shortened startup logs
 * Windows diagnostics now mirrors console output into a timestamped UTF-8 report in the installation's log directory, with a temporary-directory fallback; the report path appears only at the end of the console output
 * Windows diagnostics no longer reports a historical controller version from logs as running when the controller is stopped
 * Improved Windows diagnostics with bounded gzip log analysis, per-instance starts and confirmed restart loops, NUL-byte warnings, npm dependency/version checks and COM devices; checks inspired by Thomas Braun's Windows diag port

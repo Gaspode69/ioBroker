@@ -18,13 +18,16 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
         fs.mkdirSync(path.join(root, dir), { recursive: true });
     }
     fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/iobroker.js'), '');
-    fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/package.json'), '{"version":"8.0.0"}');
+    fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/package.json'), '{"version":"8.0.0-beta.7"}');
+    fs.writeFileSync(path.join(root, 'iobroker-data/iobroker.json'), '{"system":{"hostname":"test-local"}}');
+    const ipv6Addresses = ['fe80::723e:7ca:789d:a5aa%56', '2001:db8::1234', '2001:DB8:0:1:2:3:4:5', '::ffff:192.0.2.128', 'fe80::1%Ethernet_2'];
     for (const tool of ['npm', 'npx']) fs.writeFileSync(path.join(root, `tools/node_modules/npm/bin/${tool}-cli.js`), '');
     fs.writeFileSync(path.join(root, 'versions.json'), '{"nodeJsRecommended":24,"npmRecommended":11}');
     fs.writeFileSync(path.join(root, 'log/iobroker.current.log'), [
         '2026-12-07 - info: host.test iobroker.js-controller version 8.0.0 js-controller starting',
         '2026-12-07 - error: zigbee.0 (123) failed at 192.168.1.23',
         '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
+        `2026-12-07 - info: mqtt.0 endpoints ${ipv6Addresses.join(' ')} http://[2001:db8::beef]:8081/path 2001:db8::99. loopback ::1 unspecified ::`,
         '',
     ].join('\n'));
     const preload = path.join(root, 'fixture.cjs');
@@ -62,6 +65,12 @@ require('node:child_process').spawnSync = (command, args) => {
             return { status: 1, stdout: 'ioBroker is not running on this host.', stderr: '' };
         }
         if (args[1] === 'status') return ok('ioBroker is running on this host.');
+        if (args[1] === 'list' && args[2] === 'hosts') {
+            const remote = 'remote remote (version: 9.0.0, hostname: remote, alive, uptime: 10)';
+            if (process.env.IOB_DIAG_FIXTURE_HOST_MISSING) return ok(remote);
+            const version = process.env.IOB_DIAG_FIXTURE_HOST_OLD ? '7.0.0' : '8.0.0-beta.7';
+            return ok(remote + '\\n' + 'test-local Local Controller (version: ' + version + ', hostname: test-local  , alive, uptime: 20)');
+        }
         if (args[1] === 'object') return ok('{"native":{"auth":true}}');
         return ok('');
     }
@@ -100,6 +109,11 @@ require('node:child_process').spawnSync = (command, args) => {
     assert.match(full.stdout, /zigbee\.0/);
     assert.match(full.stdout, /192\.168\.1\.xxx/);
     assert.doesNotMatch(full.stdout, /192\.168\.1\.23/);
+    for (const address of [...ipv6Addresses, '2001:db8::beef', '2001:db8::99']) assert.ok(!full.stdout.includes(address), address);
+    assert.match(full.stdout, /http:\/\/\[<IPv6>\]:8081\/path/);
+    assert.match(full.stdout, /<IPv6>\. loopback ::1 unspecified ::/);
+    assert.match(full.stdout, /js-controller running\s*: 8\.0\.0-beta\.7/);
+    assert.doesNotMatch(full.stdout, /is still running|Restart ioBroker/);
 
     const summary = execute(['--summary']);
     assert.equal(summary.status, 0, summary.stderr);
@@ -114,6 +128,15 @@ require('node:child_process').spawnSync = (command, args) => {
     const unmasked = execute(['--unmask']);
     assert.equal(unmasked.status, 0, unmasked.stderr);
     assert.match(unmasked.stdout, /192\.168\.1\.23/);
+    for (const address of ipv6Addresses) assert.ok(unmasked.stdout.includes(address), address);
+
+    const oldHost = execute([], { IOB_DIAG_FIXTURE_HOST_OLD: '1' });
+    assert.equal(oldHost.status, 0, oldHost.stderr);
+    assert.match(oldHost.stdout, /7\.0\.0 is still running/);
+    const missingHost = execute([], { IOB_DIAG_FIXTURE_HOST_MISSING: '1' });
+    assert.equal(missingHost.status, 0, missingHost.stderr);
+    assert.match(missingHost.stdout, /js-controller running\s*: unknown/);
+    assert.doesNotMatch(missingHost.stdout, /is still running|Restart ioBroker/);
 
     const unavailable = execute(['--summary'], { IOB_DIAG_FIXTURE_NPM_UNAVAILABLE: '1' });
     assert.equal(unavailable.status, 0, unavailable.stderr);

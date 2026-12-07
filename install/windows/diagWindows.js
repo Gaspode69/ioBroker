@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
+const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs } = require('./diagWindowsLogs');
 
 const VERSION = '2026-12-07';
@@ -185,9 +186,31 @@ function mask(value) {
     if (unmasked) {
         return result;
     }
+    result = result.replace(/[0-9a-f:.]+(?:%[0-9a-z_.~-]+)?/gi, candidate => {
+        const address = candidate.replace(/\.+$/, '');
+        if (isIP(address.split('%')[0]) !== 6 || address === '::' || address === '::1') return candidate;
+        return '<IPv6>' + candidate.slice(address.length);
+    });
     result = result.replace(/\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b/g, '$1.xxx');
     result = result.replace(/\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, '<MAC>');
     return result;
+}
+
+function localControllerVersion(hostsOutput) {
+    let hostname = hostName;
+    try {
+        const config = JSON.parse(fs.readFileSync(path.join(rootDir, 'iobroker-data', 'iobroker.json'), 'utf8'));
+        if (typeof config.system?.hostname === 'string' && config.system.hostname.trim()) hostname = config.system.hostname.trim();
+    } catch {
+        // Without a configured name, only accept the operating system's hostname.
+    }
+    for (const row of hostsOutput.split(/\r?\n/)) {
+        const match = /^\s*(\S+)\s+.*\(version:\s*([^,\s)]+),\s*hostname:\s*([^,\s)]+)\s*,\s*(alive|dead)\b/i.exec(row);
+        if (match && match[4].toLowerCase() === 'alive' &&
+            match[1].toLowerCase() === hostname.toLowerCase() && match[3].toLowerCase() === hostname.toLowerCase() &&
+            /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i.test(match[2])) return match[2];
+    }
+    return null;
 }
 
 function createReport() {
@@ -648,8 +671,9 @@ async function main() {
     const historyStats = hasIobInstallation ? getHistoryStats() : { available: false, files: 0, truncated: false, top: [] };
     const npmTreeProblems = hasIobInstallation ? getNpmTree() : null;
     const serialDevices = hasIobInstallation ? getSerialDevices() : [];
-    const hostObjectControllerVersion = /version:\s*([^,\s)]+)/i.exec(hostsResult.stdout)?.[1] || null;
-    const runningControllerVersion = queryLiveIob ? (logAnalysis.controllerVersion || hostObjectControllerVersion) : null;
+    // Startup logs may omit prerelease suffixes and may belong to earlier runs.
+    // Only the matching live host can supply the running controller's version.
+    const runningControllerVersion = queryLiveIob && hostsResult.ok ? localControllerVersion(hostsResult.stdout) : null;
     const controllerStopped = !queryLiveIob && (service.details?.State === 'Stopped' || /\bnot running\b/i.test(statusResult.stdout));
     const runningControllerLabel = runningControllerVersion || (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
