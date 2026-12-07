@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
@@ -28,11 +30,16 @@ test('Windows diagnostics rejects unknown options', { skip: process.platform !==
     assert.match(result.stderr, /Unknown option/);
 });
 
-test('Windows diagnostics produces a summary', { skip: process.platform !== 'win32' }, () => {
+test('Windows diagnostics produces and saves a summary', { skip: process.platform !== 'win32' }, t => {
     const result = runDiag(['--summary']);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /SUMMARY/);
     assert.match(result.stdout.toLowerCase(), new RegExp(require('node:os').hostname().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.match(result.stdout, /Windows/);
     assert.match(result.stdout, /Node\.js/);
+    const report = /^Diagnostic report: (.+)$/m.exec(result.stdout)?.[1].trim();
+    assert.ok(report);
+    assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
+    t.after(() => fs.unlinkSync(report));
+    assert.equal(fs.readFileSync(report, 'utf8'), result.stdout);
 });

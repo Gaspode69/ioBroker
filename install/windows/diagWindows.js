@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { format } = require('node:util');
 const { getLogFiles: findLogFiles, analyseLogs } = require('./diagWindowsLogs');
 
 const VERSION = '2026-12-07';
@@ -68,6 +69,8 @@ function usage() {
     console.log('  --summary, --short, -s       Show summary only');
     console.log('  --zusammenfassung, --kurz, -k  Alias for --summary');
     console.log('  -h, --help                   Show this help');
+    console.log('');
+    console.log(l('Output is also saved as log/iob-diag-<timestamp>-<pid>.txt.', 'Die Ausgabe wird zusätzlich als log/iob-diag-<Zeitstempel>-<PID>.txt gespeichert.'));
 }
 
 if (args.includes('-h') || args.includes('--help')) {
@@ -185,6 +188,56 @@ function mask(value) {
     result = result.replace(/\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b/g, '$1.xxx');
     result = result.replace(/\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, '<MAC>');
     return result;
+}
+
+function createReport() {
+    const original = Object.fromEntries(['log', 'warn', 'error'].map(method => [method, console[method].bind(console)]));
+    const filename = `iob-diag-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.txt`;
+    const tempDir = path.join(os.tmpdir(), 'iobroker-diag');
+    const hasInstallation = fs.existsSync(path.join(rootDir, 'iobroker-data')) || fs.existsSync(controllerCli);
+    const directories = hasInstallation ? [path.join(rootDir, 'log'), tempDir] : [tempDir];
+    let handle;
+    let reportPath;
+    for (const directory of directories) {
+        try {
+            fs.mkdirSync(directory, { recursive: true });
+            reportPath = path.join(directory, filename);
+            handle = fs.openSync(reportPath, 'wx', 0o600);
+            break;
+        } catch {
+            reportPath = undefined;
+        }
+    }
+    if (handle == null) {
+        original.error(l('WARNING: Could not create a diagnostic report file; output is console-only.', 'WARNUNG: Die Ergebnisdatei konnte nicht angelegt werden; Ausgabe nur in der Konsole.'));
+        return { close() {} };
+    }
+
+    function close() {
+        for (const method of Object.keys(original)) console[method] = original[method];
+        if (handle != null) {
+            const opened = handle;
+            handle = undefined;
+            fs.closeSync(opened);
+        }
+    }
+    for (const method of Object.keys(original)) {
+        console[method] = (...values) => {
+            original[method](...values);
+            if (handle == null) return;
+            try {
+                fs.writeSync(handle, format(...values) + '\n');
+            } catch {
+                close();
+                original.error(l('WARNING: Writing the diagnostic report failed; output continues in the console.', 'WARNUNG: Schreiben der Ergebnisdatei fehlgeschlagen; die Konsolenausgabe läuft weiter.'));
+            }
+        };
+    }
+    console.log(l(`Diagnostic report: ${reportPath}`, `Diagnosebericht: ${reportPath}`));
+    if (hasInstallation && path.dirname(reportPath) === tempDir) {
+        console.warn(l('The installation log directory is not writable; the report is saved in the temporary directory.', 'Das Logverzeichnis der Installation ist nicht beschreibbar; der Bericht wird im temporären Verzeichnis gespeichert.'));
+    }
+    return { close };
 }
 
 function heading(label) {
@@ -769,7 +822,7 @@ async function main() {
 
     if (summaryOnly) {
         printSummary();
-        process.exit(0);
+        return;
     }
 
     console.log(`*** ${text.title} ***`);
@@ -1006,7 +1059,8 @@ async function main() {
     console.log('```');
 }
 
+const report = createReport();
 main().catch(error => {
     console.error(mask(error.message));
     process.exitCode = 1;
-});
+}).finally(() => report.close());

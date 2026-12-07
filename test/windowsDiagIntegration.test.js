@@ -30,6 +30,16 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
     const preload = path.join(root, 'fixture.cjs');
     fs.writeFileSync(preload, `
 const path = require('node:path');
+const fs = require('node:fs');
+const openSync = fs.openSync;
+fs.openSync = function(file, ...args) {
+    if (args[0] === 'wx' && path.basename(file).startsWith('iob-diag-') &&
+        (process.env.IOB_DIAG_FIXTURE_REPORT_FAIL === 'all' ||
+        (process.env.IOB_DIAG_FIXTURE_REPORT_FAIL === 'local' && path.dirname(file) === path.join(process.cwd(), 'log')))) {
+        throw new Error('Report directory is not writable');
+    }
+    return openSync.call(this, file, ...args);
+};
 require('node:child_process').spawnSync = (command, args) => {
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (/where\\.exe$/i.test(command)) return ok(path.join(process.cwd(), 'tools', args[0]));
@@ -59,9 +69,25 @@ require('node:child_process').spawnSync = (command, args) => {
 };
 `);
     const script = path.resolve(__dirname, '../install/windows/diagWindows.js');
-    const execute = (options, extraEnv = {}) => spawnSync(process.execPath, ['--require', preload, script, 'diag', ...options], {
-        cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, ...extraEnv },
-    });
+    const execute = (options, extraEnv = {}) => {
+        const result = spawnSync(process.execPath, ['--require', preload, script, 'diag', ...options], {
+            cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, ...extraEnv },
+        });
+        if (extraEnv.IOB_DIAG_FIXTURE_REPORT_FAIL !== 'all') {
+            const report = /^Diagnostic report: (.+)$/m.exec(result.stdout)?.[1].trim();
+            assert.ok(report, result.stderr);
+            const saved = fs.readFileSync(report, 'utf8');
+            if (extraEnv.IOB_DIAG_FIXTURE_REPORT_FAIL === 'local') {
+                assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
+                assert.ok(saved.includes(result.stderr.trim()));
+                t.after(() => fs.unlinkSync(report));
+            } else {
+                assert.equal(path.dirname(report), path.join(root, 'log'));
+                assert.equal(saved, result.stdout, 'Report must contain the same output as the console');
+            }
+        }
+        return result;
+    };
     const full = execute([]);
     assert.equal(full.status, 0, full.stderr);
     assert.match(full.stdout, /missing: example@1/);
@@ -91,4 +117,15 @@ require('node:child_process').spawnSync = (command, args) => {
         assert.match(stopped.stdout, /js-controller running\s*: not running/);
         assert.doesNotMatch(stopped.stdout, /is still running|js-controller running\s*: 8\.0\.0/);
     }
+
+    const fallback = execute(['--summary'], { IOB_DIAG_FIXTURE_REPORT_FAIL: 'local' });
+    assert.equal(fallback.status, 0, fallback.stderr);
+    assert.match(fallback.stderr, /not writable/);
+    assert.match(fallback.stdout, /SUMMARY/);
+
+    const noReport = execute(['--summary'], { IOB_DIAG_FIXTURE_REPORT_FAIL: 'all' });
+    assert.equal(noReport.status, 0, noReport.stderr);
+    assert.match(noReport.stderr, /Could not create a diagnostic report file/);
+    assert.match(noReport.stdout, /SUMMARY/);
+    assert.doesNotMatch(noReport.stdout, /Diagnostic report:/);
 });
