@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics lists regular and optional Windows updates separately; only regular updates produce a pending-update warning
 * Windows diagnostics masks IPv6 addresses and obtains the running controller version from the matching live host instead of historical or shortened startup logs
 * Windows diagnostics now mirrors console output into a timestamped UTF-8 report in the installation's log directory, with a temporary-directory fallback; the report path appears only at the end of the console output
 * Windows diagnostics no longer reports a historical controller version from logs as running when the controller is stopped

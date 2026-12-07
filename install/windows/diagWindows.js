@@ -437,11 +437,24 @@ function getWindowsUpdates() {
         '  $session = New-Object -ComObject Microsoft.Update.Session',
         '  $searcher = $session.CreateUpdateSearcher()',
         "  $result = $searcher.Search('IsInstalled=0 and IsHidden=0')",
+        '  $regular = @(); $optional = @()',
+        '  for ($i = 0; $i -lt $result.Updates.Count; $i++) {',
+        '    $update = $result.Updates.Item($i)',
+        // Some optional drivers have BrowseOnly=false, but are not automatically selected.
+        '    if ($update.BrowseOnly -eq $true -or ($update.AutoSelectOnWebSites -eq $false -and $update.IsMandatory -ne $true)) { $optional += $update } else { $regular += $update }',
+        '  }',
         '  [pscustomobject]@{',
         '    Available = $true',
-        '    Count = $result.Updates.Count',
-        '    RebootRequired = @($result.Updates | Where-Object RebootRequired).Count -gt 0',
-        '    Titles = @($result.Updates | Select-Object -First 10 -ExpandProperty Title)',
+        '    Regular = [pscustomobject]@{',
+        '      Count = $regular.Count',
+        '      RebootRequired = @($regular | Where-Object RebootRequired).Count -gt 0',
+        '      Titles = @($regular | Select-Object -First 10 -ExpandProperty Title)',
+        '    }',
+        '    Optional = [pscustomobject]@{',
+        '      Count = $optional.Count',
+        '      RebootRequired = @($optional | Where-Object RebootRequired).Count -gt 0',
+        '      Titles = @($optional | Select-Object -First 10 -ExpandProperty Title)',
+        '    }',
         '  }',
         '} catch { [pscustomobject]@{ Available = $false; Error = $_.Exception.Message } }',
     ].join('\n');
@@ -742,10 +755,10 @@ async function main() {
         if (!asArray(pagefiles.Configured).filter(Boolean).length && !asArray(pagefiles.Usage).length) {
             warnings.push(l('No Windows pagefile is configured.', 'Es ist keine Windows-Auslagerungsdatei konfiguriert.'));
         }
-        if (windowsUpdates?.Available && Number(windowsUpdates.Count) > 0) {
+        if (windowsUpdates?.Available && Number(windowsUpdates.Regular.Count) > 0) {
             warnings.push(l(
-                `${windowsUpdates.Count} Windows update(s) are pending.`,
-                `${windowsUpdates.Count} Windows-Update(s) stehen aus.`,
+                `${windowsUpdates.Regular.Count} regular Windows update(s) are pending.`,
+                `${windowsUpdates.Regular.Count} reguläre Windows-Update(s) stehen aus.`,
             ));
         }
         if (rebootReasons.length) {
@@ -809,7 +822,8 @@ async function main() {
             : l('not found', 'nicht gefunden'));
         line(l('Active instances', 'Aktive Instanzen'), activeInstances);
         line(l('Pending ioBroker updates', 'Offene ioBroker-Updates'), pendingIobUpdates);
-        line(l('Pending Windows updates', 'Offene Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Count : l('unavailable', 'nicht verfügbar'));
+        line(l('Regular Windows updates', 'Reguläre Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Regular.Count : l('unavailable', 'nicht verfügbar'));
+        line(l('Optional Windows updates', 'Optionale Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Optional.Count : l('unavailable', 'nicht verfügbar'));
         line(l('Windows reboot pending', 'Windows-Neustart ausstehend'), localizedBoolean(rebootReasons.length > 0));
         line(l('Active repository', 'Aktives Repository'), activeRepository || l('unknown', 'unbekannt'));
         line(l('Admin login enforced', 'Admin-Anmeldung erzwungen'), adminAuth == null ? l('unknown', 'unbekannt') : localizedBoolean(adminAuth));
@@ -882,9 +896,16 @@ async function main() {
 
     heading(text.windowsUpdates);
     if (windowsUpdates?.Available) {
-        line(l('Pending updates', 'Offene Updates'), windowsUpdates.Count);
-        line(l('Update needs reboot', 'Update benötigt Neustart'), localizedBoolean(windowsUpdates.RebootRequired));
-        for (const title of asArray(windowsUpdates.Titles)) console.log(`  - ${title}`);
+        for (const [label, group] of [
+            [l('Regular updates', 'Reguläre Updates'), windowsUpdates.Regular],
+            [l('Optional updates', 'Optionale Updates'), windowsUpdates.Optional],
+        ]) {
+            line(label, group.Count);
+            line(l('Update needs reboot', 'Update benötigt Neustart'), localizedBoolean(group.RebootRequired));
+            for (const title of asArray(group.Titles)) console.log(`  - ${title}`);
+            if (group.Count > 10) console.log(l('  Only the first 10 updates are shown.', '  Es werden nur die ersten 10 Updates angezeigt.'));
+            console.log('');
+        }
     } else {
         console.log(l('Windows Update status could not be read.', 'Der Windows-Update-Status konnte nicht gelesen werden.'));
     }

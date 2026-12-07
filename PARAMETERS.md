@@ -159,6 +159,10 @@ Reads are limited to 32 MiB per file (last part of plain logs, first part of dec
 Gzip files larger than 32 MiB compressed and unreadable files are skipped and reported. Counts cover
 only the analysed samples; they are not full-history totals when files are sampled or skipped.
 External commands have timeouts; an unavailable npm check is reported as unavailable.
+Regular and optional Windows updates are listed and counted separately. Optional updates are
+identified by the Windows Update Agent's `BrowseOnly` flag or, for non-mandatory updates, by
+`AutoSelectOnWebSites=false`, not by their titles or driver category;
+they do not produce a pending-update warning. Up to 10 titles are shown per group.
 IPv6 addresses, including scoped addresses and addresses in URLs, are masked unless `--unmask`
 is used; unspecified `::` and loopback `::1` remain readable. The running controller version comes
 from the matching local live host; unavailable host information is shown as unknown rather than

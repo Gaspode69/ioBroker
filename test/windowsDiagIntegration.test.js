@@ -35,6 +35,7 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
 const path = require('node:path');
 const fs = require('node:fs');
 const openSync = fs.openSync;
+const realSpawnSync = require('node:child_process').spawnSync;
 fs.openSync = function(file, ...args) {
     if (args[0] === 'wx' && path.basename(file).startsWith('iob-diag-') &&
         (process.env.IOB_DIAG_FIXTURE_REPORT_FAIL === 'all' ||
@@ -43,11 +44,41 @@ fs.openSync = function(file, ...args) {
     }
     return openSync.call(this, file, ...args);
 };
-require('node:child_process').spawnSync = (command, args) => {
+require('node:child_process').spawnSync = (command, args, options) => {
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (/where\\.exe$/i.test(command)) return ok(path.join(process.cwd(), 'tools', args[0]));
     if (/powershell\\.exe$/i.test(command)) {
         const script = args.at(-1);
+        if (script.includes('Microsoft.Update.Session')) {
+            const mode = process.env.IOB_DIAG_FIXTURE_WINDOWS_UPDATES;
+            if (mode === 'metadata') {
+                const fixture = \`
+$script:fixtureUpdates = [Collections.ArrayList]@(
+    [pscustomobject]@{Title='Regular security update';BrowseOnly=$false;AutoSelectOnWebSites=$true;IsMandatory=$false},
+    [pscustomobject]@{Title='Optional driver';BrowseOnly=$false;AutoSelectOnWebSites=$false;IsMandatory=$false},
+    [pscustomobject]@{Title='Optional preview';BrowseOnly=$true;AutoSelectOnWebSites=$true;IsMandatory=$false},
+    [pscustomobject]@{Title='Mandatory update';BrowseOnly=$false;AutoSelectOnWebSites=$false;IsMandatory=$true},
+    [pscustomobject]@{Title='Automatic driver';BrowseOnly=$false;AutoSelectOnWebSites=$true;IsMandatory=$false}
+)
+function New-Object {
+    param([string]$ComObject)
+    $session = [pscustomobject]@{}
+    $session | Add-Member ScriptMethod CreateUpdateSearcher {
+        $searcher = [pscustomobject]@{}
+        $searcher | Add-Member ScriptMethod Search { param($criteria); [pscustomobject]@{Updates=$script:fixtureUpdates} }
+        $searcher
+    }
+    $session
+}
+\`;
+                return realSpawnSync(command, [...args.slice(0, -1), fixture + script], options);
+            }
+            if (mode === 'unavailable') return ok('{"Available":false}');
+            const regular = mode === 'optional-only' || mode === 'none' ? [] : ['Regular security update'];
+            const optional = mode === 'none' ? [] : ['Optional driver', 'Optional preview'];
+            const group = titles => ({ Count: titles.length, RebootRequired: false, Titles: titles });
+            return ok(JSON.stringify({ Available: true, Regular: group(regular), Optional: group(optional) }));
+        }
         if (script.includes('Win32_PnPEntity')) return ok('{"Devices":[{"Name":"USB Serial (COM3)","Status":"OK"}]}');
         if (script.includes('CurrentVersion') && script.includes('BuildNumber')) return ok('{"Caption":"Windows 11","BuildNumber":"26100"}');
         if (script.includes('SystemManufacturer')) return ok('{}');
@@ -114,12 +145,38 @@ require('node:child_process').spawnSync = (command, args) => {
     assert.match(full.stdout, /<IPv6>\. loopback ::1 unspecified ::/);
     assert.match(full.stdout, /js-controller running\s*: 8\.0\.0-beta\.7/);
     assert.doesNotMatch(full.stdout, /is still running|Restart ioBroker/);
+    const updatesSection = full.stdout.split('*** WINDOWS UPDATE ***')[1].split('*** WINDOWS EVENTS AND SERVICES ***')[0];
+    assert.match(updatesSection, /Regular updates\s*: 1[\s\S]*Regular security update[\s\S]*Optional updates\s*: 2[\s\S]*Optional driver[\s\S]*Optional preview/);
+    assert.match(full.stdout, /1 regular Windows update\(s\) are pending/);
 
     const summary = execute(['--summary']);
     assert.equal(summary.status, 0, summary.stderr);
     assert.match(summary.stdout, /npm dependency problems\s*: 1/);
     assert.match(summary.stdout, /zigbee\.0\s*: 1/);
     assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
+    assert.match(summary.stdout, /Regular Windows updates\s*: 1/);
+    assert.match(summary.stdout, /Optional Windows updates\s*: 2/);
+
+    const optionalOnly = execute(['--summary'], { IOB_DIAG_FIXTURE_WINDOWS_UPDATES: 'optional-only' });
+    assert.equal(optionalOnly.status, 0, optionalOnly.stderr);
+    assert.match(optionalOnly.stdout, /Regular Windows updates\s*: 0/);
+    assert.match(optionalOnly.stdout, /Optional Windows updates\s*: 2/);
+    assert.doesNotMatch(optionalOnly.stdout, /Windows update\(s\) are pending/);
+    const unavailableUpdates = execute(['--summary'], { IOB_DIAG_FIXTURE_WINDOWS_UPDATES: 'unavailable' });
+    assert.equal(unavailableUpdates.status, 0, unavailableUpdates.stderr);
+    assert.match(unavailableUpdates.stdout, /Regular Windows updates\s*: unavailable/);
+    assert.match(unavailableUpdates.stdout, /Optional Windows updates\s*: unavailable/);
+    const noUpdates = execute(['--summary'], { IOB_DIAG_FIXTURE_WINDOWS_UPDATES: 'none' });
+    assert.equal(noUpdates.status, 0, noUpdates.stderr);
+    assert.match(noUpdates.stdout, /Regular Windows updates\s*: 0/);
+    assert.match(noUpdates.stdout, /Optional Windows updates\s*: 0/);
+    assert.doesNotMatch(noUpdates.stdout, /Windows update\(s\) are pending/);
+    if (process.platform === 'win32') {
+        const metadata = execute([], { IOB_DIAG_FIXTURE_WINDOWS_UPDATES: 'metadata' });
+        assert.equal(metadata.status, 0, metadata.stderr);
+        const section = metadata.stdout.split('*** WINDOWS UPDATE ***')[1].split('*** WINDOWS EVENTS AND SERVICES ***')[0];
+        assert.match(section, /Regular updates\s*: 3[\s\S]*Regular security update[\s\S]*Mandatory update[\s\S]*Automatic driver[\s\S]*Optional updates\s*: 2[\s\S]*Optional driver[\s\S]*Optional preview/);
+    }
 
     const germanSummary = execute(['--summary', '--de']);
     assert.equal(germanSummary.status, 0, germanSummary.stderr);
