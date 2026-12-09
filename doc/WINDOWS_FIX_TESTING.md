@@ -15,6 +15,10 @@ ioBroker-Testinstallation ausgeführt werden, ohne `@iobroker/fix` zu veröffent
 - Internetzugriff für npm, `jsonltool` und gegebenenfalls `winget`
 - die zur Testinstallation gehörende **ioBroker Command line** aus dem Windows-Startmenü
 
+Ein vorgefüllter npm-Cache ist nicht erforderlich. Fehlende Paketmetadaten und Archive lädt der
+Fixer automatisch über die konfigurierte Registry. Ein Push auf den Fork veröffentlicht weder
+`@iobroker/fix` noch die Skripte auf `iobroker.net`; zum Test dieses Branches das lokale Testskript verwenden.
+
 ## Repository in einem separaten Ordner vorbereiten
 
 Das Repository darf nicht in die ioBroker-Installation geklont werden. Dafür einen eigenen Arbeitsordner
@@ -102,6 +106,53 @@ iob restart
 
 Danach die Admin-Oberfläche und einige Adapter testen. Abschließend Windows neu starten und prüfen,
 ob der ioBroker-Dienst automatisch startet.
+
+## Controller-Paketkonsistenz
+
+Unter Windows repariert `iob fix` die vorhandene Installation und erhält die installierten Controller- und
+Adapter-Versionen, einschließlich Prereleases. Vorhandene Kanal- und Versionsvorgaben bleiben
+erhalten. Die normale Installation verwendet weiterhin ihre Stable-Vorgaben.
+
+### Interne Controller- und Datenbankpakete
+
+Die benötigten Versionen werden aus den Paketanforderungen des installierten Controllers abgeleitet.
+Der Fixer berücksichtigt auch transitive Abhängigkeiten und SemVer-Bereiche; interne Pakete müssen
+nicht dieselbe Versionsnummer wie der Controller haben. Die Reparatur ist unabhängig von bestimmten
+Versionskombinationen oder Archivpfaden.
+
+Widersprüchliche direkte Vorgaben für Controller-eigene Implementierungspakete werden bereinigt.
+Fehlende oder falsche interne Pakete werden passend zum Controller installiert. Nicht zum
+Controller gehörende Paketvorgaben bleiben erhalten. Kompatible zusätzliche Paketversionen
+allein lösen keine Reparatur aus.
+
+Vorhandene Cache-Daten werden genutzt; fehlende Paketmetadaten und Archive lädt npm automatisch
+über die konfigurierte Registry nach. Eine manuelle Cache-Vorbereitung ist nicht nötig. Ohne
+Netzverbindung und ohne passende Cache-Daten kann die Reparatur nicht abgeschlossen werden.
+
+Lokale Entwicklungsverzeichnisse, Git-Quellen, verlinkte Pakete und Workspaces/Overrides werden
+bei Konflikten gemeldet und nicht automatisch umgeschrieben. Lokale Archivdateien für interne
+Pakete können dagegen bereinigt werden. Lokale Quellen für Controller und Adapter bleiben geschützt.
+
+### Paketmetadaten und Windows-Hilfspakete
+
+Bestehende Paketvorgaben und deren Zuordnung zu optionalen, Entwicklungs- und Peer-Abhängigkeiten
+bleiben erhalten. Fehlende Einträge werden nur für bereits installierte Controller und Adapter
+ergänzt; fehlende Standardadapter werden nicht zusätzlich installiert.
+
+Bereits auflösbare Windows-Hilfspakete werden beibehalten. Auch ihre Versionsvorgaben werden nicht
+durch Vorgaben einer neueren Installer-Version ersetzt. Muss ein Hilfspaket installiert werden,
+schützt der Fixer dabei die installierten Controller- und Adapter-Versionen und stellt die
+ursprünglichen Vorgaben anschließend wieder her. Die Kontrolle erfolgt vor der Dienstregistrierung.
+
+### Sicherungen und Fehlerbehandlung
+
+Vor npm-Änderungen werden Paketmetadaten und vorhandene Lock-/Shrinkwrap-Dateien in
+`.iobroker-controller-packages-backup-*` beziehungsweise
+`.iobroker-version-preservation-backup-*` im Installationsverzeichnis gesichert.
+
+Bei einem Fehler werden die gesicherten Paketmetadaten wiederhergestellt und der Dienst nicht
+gestartet. Der Paketbaum unter `node_modules` kann bereits verändert sein und muss dann geprüft
+werden. Diese Metadatensicherungen ersetzen kein vollständiges Installationsbackup.
 
 ## Abbruch und Fehler
 

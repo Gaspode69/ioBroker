@@ -4,8 +4,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, execSync } = require('node:child_process');
+const { repairControllerPackages } = require('./controllerPackages.js');
+const { installedIoBrokerVersions, assertIoBrokerVersions } = require('./versionPreservation.js');
 
-const FIXER_VERSION = '2026-11-25';
+const FIXER_VERSION = '2026-12-09';
 const TEMP_DIRECTORY_PATTERN = /^\..+-.{8}$/;
 
 /** @param {string} rootDir */
@@ -136,8 +138,8 @@ function printStep(number, total, title) {
 /**
  * @param {{
  *   rootDir?: string,
- *   repairInstallation: () => void,
- *   repairService: () => void,
+ *   repairInstallation: (options: { isFix: boolean }) => void,
+ *   repairService: (options: { isFix: boolean, installedVersions: Record<string, string> }) => void,
  *   maintainDatabases?: boolean,
  * }} options
  */
@@ -151,6 +153,7 @@ function runWindowsFix(options) {
     printStep(1, totalSteps, 'Checking the installation and stopping ioBroker');
     validateInstallation(rootDir);
     stopWindowsService(rootDir);
+    const installedVersions = installedIoBrokerVersions(rootDir);
 
     printStep(2, totalSteps, 'Repairing npm configuration');
     repairNpmConfig(rootDir);
@@ -167,10 +170,12 @@ function runWindowsFix(options) {
     }
 
     printStep(5, totalSteps, 'Repairing installation files and package metadata');
-    options.repairInstallation();
+    repairControllerPackages(rootDir);
+    options.repairInstallation({ isFix: true });
+    assertIoBrokerVersions(rootDir, installedVersions);
 
     printStep(6, totalSteps, 'Repairing autostart and starting ioBroker');
-    options.repairService();
+    options.repairService({ isFix: true, installedVersions });
 
     console.log('\nThe final Windows service repair has been started; its completion is reported below.');
 }

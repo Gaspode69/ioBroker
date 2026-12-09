@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const {
     cleanupNpmTemporaryDirectories,
@@ -98,3 +99,58 @@ test('stopWindowsService aborts the repair when the service cannot be stopped', 
         /elevated command prompt.*access denied/,
     );
 });
+
+test('Windows fixer aborts before metadata rewriting and service start if controller repair fails', t => {
+    const rootDir = temporaryDirectory(t);
+    fs.mkdirSync(path.join(rootDir, 'iobroker-data'));
+    fs.mkdirSync(path.join(rootDir, 'node_modules/iobroker.js-controller'), { recursive: true });
+    fs.writeFileSync(path.join(rootDir, 'node_modules/iobroker.js-controller/package.json'), '{"version":"8.0.0"}');
+    const exports = {};
+    const module = { exports };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib-npx/windowsFix.js'), 'utf8'), {
+        require(name) {
+            if (name === './controllerPackages.js') return {
+                repairControllerPackages(directory) {
+                    assert.equal(directory, rootDir);
+                    throw new Error('simulated package repair failure');
+                },
+            };
+            if (name === './versionPreservation.js') return require('../lib-npx/versionPreservation.js');
+            return require(name);
+        },
+        module, exports, process, console: { log() {} },
+    });
+    assert.throws(() => module.exports.runWindowsFix({
+        rootDir,
+        maintainDatabases: false,
+        repairInstallation() { assert.fail('must not rewrite metadata after failed package repair'); },
+        repairService() { assert.fail('must not restart after failed package repair'); },
+    }), /simulated package repair failure/);
+});
+
+for (const platform of ['win32', 'linux']) {
+    test(`version-preserving repair is selected only for Windows: ${platform}`, () => {
+        const calls = [];
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib-npx/install.js'), 'utf8'), {
+            require(name) {
+                if (name === 'node:os') return { platform: () => platform };
+                if (name === 'node:child_process') return { execSync() { assert.fail('must not install packages during a fix'); } };
+                if (name === 'fs-extra') return { unlinkSync() {} };
+                if (name === './tools.js') return { isAutomatedInstallation: () => true };
+                if (name === '../package.json') return { name: '@iobroker/fix' };
+                if (name === './checkVersions.js') return {};
+                if (name === './installCopyFiles.js') return options => calls.push(['metadata', options.isFix]);
+                if (name === './installSetup.js') return options => calls.push(['setup', options.isFix]);
+                if (name === './windowsFix.js') return { runWindowsFix(options) {
+                    calls.push(['windowsFix']);
+                    options.repairInstallation({ isFix: true });
+                    options.repairService({ isFix: true, installedVersions: {} });
+                } };
+                throw new Error('Unexpected import: ' + name);
+            },
+            process: { arch: 'x64', cwd: () => 'isolated-installation' }, console: { log() {} },
+        });
+        assert.deepEqual(calls, platform === 'win32' ?
+            [['windowsFix'], ['metadata', true], ['setup', true]] : [['metadata', false], ['setup', false]]);
+    });
+}

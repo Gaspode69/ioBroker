@@ -86,9 +86,7 @@ if [%1]==[fix] (
 
 const debug = !!process.env.IOB_DEBUG;
 
-function setupWindows(callback) {
-    const dotenvVersion = require('../package.json').optionalDependencies['dotenv'].replace(/[~^<>=]+]/g, '');
-    const windowsShortcutsVersion = require('../package.json').optionalDependencies['windows-shortcuts'].replace(/[~^<>=]+]/g, '');
+function setupWindows(options, callback) {
 
     // const batExists = fs.existsSync(path.join(rootDir, 'serviceIoBroker.bat'));
     fs.writeFileSync(`${iobrokerRootExecutable}.bat`, commandLine.replace(/\$/g, '%'));
@@ -105,37 +103,14 @@ function setupWindows(callback) {
     // Copy the files from /install/windows to the root dir
     tools.copyFilesRecursiveSync(path.join(rootDir, 'install/windows'), rootDir);
 
-    // Call npm install dotenv and windows-shortcuts
-    // js-controller installed as npm
-    const npmRootDir = rootDir.replace(/\\/g, '/');
-
-    let cmd = `npm install dotenv@${dotenvVersion} --force --loglevel error --production --save --prefix "${npmRootDir}"`;
-    console.log(cmd);
-
-    try {
-        execSync(cmd, { stdio: 'inherit' });
-    } catch (error) {
-        console.error(`Error when installing dotenv Library: ${error}`);
-        callback && callback(error.code);
-        return;
-    }
-
-    cmd = `npm install windows-shortcuts@${windowsShortcutsVersion} --force --loglevel error --production --save --prefix "${npmRootDir}"`;
-    console.log(cmd);
-
-    try {
-        execSync(cmd, { stdio: 'inherit' });
-    } catch (error) {
-        console.error(`Error when installing Windows Shortcuts Library: ${error}`);
-        callback && callback(error.code);
-        return;
-    }
+    // Finish version preservation before install.js, which also starts the Windows service.
+    require('./windowsDependencies.js').installWindowsHelpers(rootDir, options);
 
     try {
         execSync('git --version', { stdio: 'ignore' });
         console.log('Git is already installed.');
     } catch {
-        cmd = `winget install --id Git.Git -e --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements`;
+        const cmd = `winget install --id Git.Git -e --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements`;
         console.log(cmd);
 
         try {
@@ -179,9 +154,10 @@ function log(text) {
 
 /**
  * Installs the core iobroker packages
+ * @param {object} options Setup mode and, for fixes, the initial installed ioBroker versions
  * @param {function} callback
  */
-function setup(callback) {
+function setup(options = {}, callback) {
     let config;
     const platform = require('node:os').platform();
 
@@ -222,17 +198,18 @@ function setup(callback) {
             default: {
                 if (/^win/.test(platform)) {
                     // TODO: Move Windows to a PowerShell script
-                    return setupWindows(callback);
+                    return setupWindows(options, callback);
                 } else {
                     console.warn('Unknown platform so autostart is not enabled');
                 }
             }
         }
     } catch (e) {
+        if (options.isFix) throw e;
         console.log(`Non-critical error: ${e.message}`);
     }
 
     typeof callback === 'function' && callback();
 }
 
-setup();
+module.exports = setup;

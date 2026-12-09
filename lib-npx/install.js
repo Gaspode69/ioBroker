@@ -67,11 +67,14 @@ if (!/^win/.test(platform) && !tools.isAutomatedInstallation()) {
     if (isFix && /^win/.test(platform)) {
         const { runWindowsFix } = require('./windowsFix.js');
         runWindowsFix({
-            repairInstallation: () => require('./installCopyFiles.js'),
-            repairService: () => require('./installSetup.js'),
+            repairInstallation: options => require('./installCopyFiles.js')(options),
+            repairService: options => require('./installSetup.js')(options),
         });
     } else {
-        require('./installCopyFiles.js');
+        // Version-preserving repair is selected only by the Windows fixer above.
+        // Automated non-Windows runs retain the existing installer behavior.
+        const setupOptions = { isFix: false };
+        require('./installCopyFiles.js')(setupOptions);
 
         // We only do the basic installation when we install, not on an automated fix run.
         if (!isFix) {
@@ -81,6 +84,6 @@ if (!/^win/.test(platform) && !tools.isAutomatedInstallation()) {
                 stdio: 'inherit',
             });
         }
-        require('./installSetup.js');
+        require('./installSetup.js')(setupOptions);
     }
 }

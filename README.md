@@ -75,6 +75,14 @@ A single adapter's memory fingerprint is roundabout 10 to 60 MB.
 * [Complete Parameters Reference](PARAMETERS.md) - Comprehensive list of all available parameters for all ioBroker commands (install, fix, diag, node-update)
 * [Lokaler Test des Windows-Fixers](doc/WINDOWS_FIX_TESTING.md) - Vollständiger Testlauf mit Vorher-/Nachher-Protokollierung
 
+On Windows, `iob fix` on this branch repairs the existing installation while retaining the installed
+js-controller and adapter versions, including prereleases. Internal controller/database packages
+are checked against the installed controller's dependency requirements. Missing registry metadata
+and package archives are downloaded automatically; no manual cache preparation is required.
+See the [fixer behavior and test instructions](doc/WINDOWS_FIX_TESTING.md#controller-paketkonsistenz)
+for protected development setups, metadata backups and error recovery. Normal installation keeps
+its stable defaults. These changes are not published by pushing this branch.
+
 ### Community support
 * Get help in the [ioBroker Forums](https://forum.iobroker.net) (English, German and Russian languages)
 

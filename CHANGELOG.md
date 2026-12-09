@@ -1,5 +1,7 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Repair conflicting or missing internal controller/database packages from the installed controller's dependency requirements, independent of particular versions or archive paths. Automatically fetch missing registry/cache data while preserving installed controller/adapter versions; keep development layouts protected.
+* Keep installed controller and adapter versions throughout Windows fixes, including helper npm installs; restore release-channel specifications afterwards, skip existing helpers and do not install absent default adapters. Normal installation retains its stable defaults.
 * Rebuilt the Windows `iob fix` flow in explicit repair steps aligned with the Linux fixer where applicable
 * Added npm configuration repair, cleanup of abandoned npm temporary directories, installation validation and Windows fixer tests
 * Fixed the local integration runner aborting on harmless native stderr output and enabled UTF-8 console output
