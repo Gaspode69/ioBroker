@@ -11,7 +11,7 @@ const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs } = require('./diagWindowsLogs');
 
-const VERSION = '2026-12-07';
+const VERSION = '2026-12-10';
 const TIMEOUT = 15000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
 const args = rawArgs.filter(arg => arg !== '--allow-root');
@@ -233,7 +233,7 @@ function createReport() {
     }
     if (handle == null) {
         original.error(l('WARNING: Could not create a diagnostic report file; output is console-only.', 'WARNUNG: Die Ergebnisdatei konnte nicht angelegt werden; Ausgabe nur in der Konsole.'));
-        return { close() {} };
+        return { close() {}, progress: original.log };
     }
 
     function close(announce = false) {
@@ -260,7 +260,7 @@ function createReport() {
     if (hasInstallation && path.dirname(reportPath) === tempDir) {
         console.warn(l('The installation log directory is not writable; the report is saved in the temporary directory.', 'Das Logverzeichnis der Installation ist nicht beschreibbar; der Bericht wird im temporären Verzeichnis gespeichert.'));
     }
-    return { close: () => close(true) };
+    return { close: () => close(true), progress: original.log };
 }
 
 function heading(label) {
@@ -657,6 +657,9 @@ function tailLog() {
 }
 
 async function main() {
+    const progress = (step, label) => report.progress(`[${step}/12] ${label}...`);
+
+    progress(1, l('Reading system and installation information', 'System- und Installationsinformationen werden gelesen'));
     const baseInfo = getBaseInfo();
     const service = getService();
     const disks = getDisks();
@@ -667,21 +670,37 @@ async function main() {
     const npmResult = npmVersion('npm');
     const npxResult = npmVersion('npx');
     const controllerVersion = packageVersion('iobroker.js-controller');
+
+    progress(2, l('Checking the ioBroker service and controller', 'ioBroker-Dienst und Controller werden geprüft'));
     const statusResult = fs.existsSync(controllerCli) ? iob(['status'], 10000) : { ok: false, stdout: '', stderr: 'js-controller CLI not found' };
     const queryLiveIob = statusResult.ok && /\bis running\b/i.test(statusResult.stdout);
     const notRunningResult = { ok: false, stdout: '', stderr: 'ioBroker service is not running' };
+
+    progress(3, l('Reading ioBroker hosts and instances', 'ioBroker-Hosts und -Instanzen werden gelesen'));
     const instanceResult = queryLiveIob ? iob(['list', 'instances']) : notRunningResult;
     const hostsResult = queryLiveIob ? iob(['list', 'hosts']) : notRunningResult;
+
+    progress(4, l('Analysing ioBroker log files', 'ioBroker-Logdateien werden analysiert'));
     const logFiles = getLogFiles();
     const logAnalysis = await analyseLogs(logFiles);
     const hasIobInstallation = fs.existsSync(path.join(rootDir, 'iobroker-data'));
+
+    progress(5, l('Reading Windows events and services', 'Windows-Ereignisse und -Dienste werden gelesen'));
     const windowsEvents = hasIobInstallation ? getWindowsEvents() : null;
     const stoppedAutomaticServices = hasIobInstallation ? getStoppedAutomaticServices() : [];
+
+    progress(6, l('Searching for Windows updates (this may take a while)', 'Windows-Updates werden gesucht (dies kann länger dauern)'));
     const windowsUpdates = hasIobInstallation ? getWindowsUpdates() : null;
     const rebootReasons = hasIobInstallation ? getRebootReasons() : [];
+
+    progress(7, l('Checking storage and pagefiles', 'Datenträger und Auslagerungsdateien werden geprüft'));
     const physicalDisks = hasIobInstallation ? getPhysicalDisks() : [];
     const pagefiles = hasIobInstallation ? getPagefiles() : { Configured: [], Usage: [] };
+
+    progress(8, l('Scanning ioBroker history data', 'ioBroker-History-Daten werden durchsucht'));
     const historyStats = hasIobInstallation ? getHistoryStats() : { available: false, files: 0, truncated: false, top: [] };
+
+    progress(9, l('Checking npm dependencies and serial devices', 'npm-Abhängigkeiten und serielle Geräte werden geprüft'));
     const npmTreeProblems = hasIobInstallation ? getNpmTree() : null;
     const serialDevices = hasIobInstallation ? getSerialDevices() : [];
     // Startup logs may omit prerelease suffixes and may belong to earlier runs.
@@ -690,6 +709,8 @@ async function main() {
     const controllerStopped = !queryLiveIob && (service.details?.State === 'Stopped' || /\bnot running\b/i.test(statusResult.stdout));
     const runningControllerLabel = runningControllerVersion || (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
+
+    progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
     const adapterUpdateResult = queryLiveIob ? iob(['update', summaryOnly ? '-u' : '-i'], 20000) : notRunningResult;
     const pendingIobUpdates = adapterUpdateResult.ok
         ? (adapterUpdateResult.stdout.match(/Updat(?:able|eable)/gi) || []).length
@@ -706,6 +727,8 @@ async function main() {
     const statesResult = queryLiveIob ? iob(['list', 'states'], 30000) : notRunningResult;
     const objectCount = objectsResult.ok ? objectsResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
     const stateCount = statesResult.ok ? statesResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
+
+    progress(11, l('Reading ioBroker process information', 'ioBroker-Prozessinformationen werden gelesen'));
     const processLabels = new Map([...logAnalysis.processIds.entries()].map(([label, id]) => [id, label]));
     if (service.details?.ProcessId) processLabels.set(Number(service.details.ProcessId), 'js-controller');
     const iobProcesses = getIobProcessMemory(processLabels);
@@ -790,6 +813,7 @@ async function main() {
         return warnings;
     }
 
+    progress(12, l('Preparing diagnostic output', 'Diagnoseausgabe wird vorbereitet'));
     const diagnosticWarnings = collectWarnings();
 
     function printSummary() {

@@ -127,7 +127,9 @@ function New-Object {
                 t.after(() => fs.unlinkSync(report));
             } else {
                 assert.equal(path.dirname(report), path.join(root, 'log'));
-                assert.equal(saved, result.stdout.slice(0, -footer.length), 'Report must contain the console output without its path footer');
+                const reportOutput = result.stdout.replace(/^\[\d+\/\d+\] .*\r?\n/gm, '');
+                assert.equal(saved, reportOutput.slice(0, -footer.length), 'Report must contain the diagnostic output without progress or its path footer');
+                assert.doesNotMatch(saved, /^\[\d+\/\d+\]/m, 'Progress must remain console-only');
             }
         }
         return result;
