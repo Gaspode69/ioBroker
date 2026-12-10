@@ -728,6 +728,8 @@ async function main() {
 
     progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
     const adapterUpdateResult = queryLiveIob ? iob(['update', summaryOnly ? '-u' : '-i'], 20000) : notRunningResult;
+    const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : notRunningResult;
+    const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : notRunningResult;
     const pendingIobUpdates = adapterUpdateResult.ok
         ? (adapterUpdateResult.stdout.match(/Updat(?:able|eable)/gi) || []).length
         : l('unknown', 'unbekannt');
@@ -1069,9 +1071,9 @@ async function main() {
     console.log('\nInstances:');
     console.log(mask(instanceResult.stdout || instanceResult.stderr || 'not available'));
     console.log('\nRepositories:');
-    console.log(mask(queryLiveIob ? (iob(['repo', 'list']).stdout || 'not available') : notRunningResult.stderr));
+    console.log(mask(repositoriesResult.stdout || repositoriesResult.stderr || 'not available'));
     console.log('\nInstalled adapters:');
-    console.log(mask(queryLiveIob ? (iob(['list', 'adapters'], 30000).stdout || 'not available') : notRunningResult.stderr));
+    console.log(mask(installedAdaptersResult.stdout || installedAdaptersResult.stderr || 'not available'));
     console.log('\nAdapter versions and update status:');
     console.log(mask(adapterUpdateResult.stdout || adapterUpdateResult.stderr || 'not available'));
 
