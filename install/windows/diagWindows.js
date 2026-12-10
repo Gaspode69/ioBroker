@@ -657,7 +657,11 @@ function tailLog() {
 }
 
 async function main() {
-    const progress = (step, label) => report.progress(`[${step}/12] ${label}...`);
+    const progressStarted = process.hrtime.bigint();
+    const progress = (step, label) => {
+        const elapsedSeconds = Number(process.hrtime.bigint() - progressStarted) / 1e9;
+        report.progress(`[${step}/12 | ${elapsedSeconds.toFixed(1)}s] ${label}...`);
+    };
 
     progress(1, l('Reading system and installation information', 'System- und Installationsinformationen werden gelesen'));
     const baseInfo = getBaseInfo();
