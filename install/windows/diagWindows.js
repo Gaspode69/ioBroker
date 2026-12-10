@@ -233,7 +233,7 @@ function createReport() {
     }
     if (handle == null) {
         original.error(l('WARNING: Could not create a diagnostic report file; output is console-only.', 'WARNUNG: Die Ergebnisdatei konnte nicht angelegt werden; Ausgabe nur in der Konsole.'));
-        return { close() {}, progress: original.log };
+        return { close() {} };
     }
 
     function close(announce = false) {
@@ -260,7 +260,7 @@ function createReport() {
     if (hasInstallation && path.dirname(reportPath) === tempDir) {
         console.warn(l('The installation log directory is not writable; the report is saved in the temporary directory.', 'Das Logverzeichnis der Installation ist nicht beschreibbar; der Bericht wird im temporären Verzeichnis gespeichert.'));
     }
-    return { close: () => close(true), progress: original.log };
+    return { close: () => close(true) };
 }
 
 function heading(label) {
@@ -657,10 +657,22 @@ function tailLog() {
 }
 
 async function main() {
-    const progressStarted = process.hrtime.bigint();
+    let activeProgress = null;
+    const finishProgress = () => {
+        if (!activeProgress) return;
+        const elapsedSeconds = Number(process.hrtime.bigint() - activeProgress.started) / 1e9;
+        const completed = `[${activeProgress.step}/12 | ${elapsedSeconds.toFixed(1)}s] ${activeProgress.label} - ${l('completed', 'abgeschlossen')}`;
+        if (process.stdout.isTTY) {
+            process.stdout.write(`\r${completed}\n`);
+        } else {
+            process.stdout.write(`${completed}\n`);
+        }
+        activeProgress = null;
+    };
     const progress = (step, label) => {
-        const elapsedSeconds = Number(process.hrtime.bigint() - progressStarted) / 1e9;
-        report.progress(`[${step}/12 | ${elapsedSeconds.toFixed(1)}s] ${label}...`);
+        finishProgress();
+        activeProgress = { step, label, started: process.hrtime.bigint() };
+        if (process.stdout.isTTY) process.stdout.write(`[${step}/12] ${label}`);
     };
 
     progress(1, l('Reading system and installation information', 'System- und Installationsinformationen werden gelesen'));
@@ -819,6 +831,7 @@ async function main() {
 
     progress(12, l('Preparing diagnostic output', 'Diagnoseausgabe wird vorbereitet'));
     const diagnosticWarnings = collectWarnings();
+    finishProgress();
 
     function printSummary() {
         console.log('```text');
