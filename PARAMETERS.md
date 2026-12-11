@@ -112,6 +112,9 @@ terminal instead: `tail -f ~/iobroker-install.log`.
 
 ### iob diag
 
+The standalone Windows test is documented in
+[`doc/WINDOWS_DIAG_TESTING.md`](doc/WINDOWS_DIAG_TESTING.md).
+
 ```bash
 iob diag [OPTIONS]
 ```
