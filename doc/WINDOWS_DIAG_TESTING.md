@@ -29,17 +29,6 @@ Die wichtigsten Dateien sind:
 - [`test/windowsDiagIntegration.test.js`](../test/windowsDiagIntegration.test.js): Integrationstest mit kontrollierten Antworten
 - [`test/windowsDiagLogs.test.js`](../test/windowsDiagLogs.test.js): Tests der Logauswertung und Lesebegrenzungen
 
-Der lokal ausgecheckte Stand lässt sich vor der Ausführung kontrollieren:
-
-```cmd
-cd /d C:\iob_diag_test\ioBroker
-git status --short
-git log -1 --oneline
-```
-
-`git status --short` sollte ohne Ausgabe enden. `git log -1 --oneline` zeigt den Commit, auf dem der
-Test basiert.
-
 ## Voraussetzungen
 
 - eine vorhandene ioBroker-Installation unter Windows
