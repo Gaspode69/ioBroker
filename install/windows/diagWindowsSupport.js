@@ -1,0 +1,137 @@
+'use strict';
+
+const normalize = value => String(value || '').replace(/\\/g, '/').toLowerCase();
+
+// Match a complete installation directory, never a similarly named sibling.
+function belongsToRoot(value, root) {
+    const text = normalize(value);
+    const directory = normalize(root).replace(/\/$/, '');
+    let offset = text.indexOf(directory + '/');
+    while (offset !== -1) {
+        if (offset === 0 || /[\s"'=]/.test(text[offset - 1])) return true;
+        offset = text.indexOf(directory + '/', offset + 1);
+    }
+    return false;
+}
+
+function nodeScript(command) {
+    const tokens = (normalize(command).match(/"[^"]*"|'[^']*'|\S+/g) || []).map(token => token.replace(/^["']|["']$/g, ''));
+    // The usual controller/adapter invocation has a script argument. Skip Node
+    // preload options so a loader path cannot stand in for the actual script.
+    for (let index = 1; index < tokens.length; index++) {
+        if (['-r', '--require', '--import', '--loader', '--experimental-loader'].includes(tokens[index])) { index++; continue; }
+        if (!tokens[index].startsWith('-') && /\.[cm]?js$/i.test(tokens[index])) return tokens[index];
+    }
+    return '';
+}
+
+function controllerScript(script, root) {
+    const directory = normalize(root).replace(/\/$/, '');
+    return script === `${directory}/controller.js` || script === `${directory}/node_modules/iobroker.js-controller/controller.js`;
+}
+
+function selectIobProcesses(snapshot, service, root, diagnosticPid) {
+    const all = new Map(snapshot.map(item => [Number(item.ProcessId), item]));
+    const selected = new Map();
+    const excluded = new Set([Number(diagnosticPid)]);
+    const childrenOf = (child, parent) => Number(child.ParentProcessId) === Number(parent.ProcessId) &&
+        (!child.CreationDate || !parent.CreationDate || String(child.CreationDate) >= String(parent.CreationDate));
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const item of all.values()) {
+            if (!excluded.has(Number(item.ProcessId)) && excluded.has(Number(item.ParentProcessId))) {
+                excluded.add(Number(item.ProcessId));
+                changed = true;
+            }
+        }
+    }
+    const serviceProcess = all.get(Number(service?.ProcessId));
+    const wrapper = serviceProcess && belongsToRoot(service.PathName, root) &&
+        (!serviceProcess.ExecutablePath || belongsToRoot(serviceProcess.ExecutablePath, root)) ? serviceProcess : null;
+    if (wrapper) selected.set(Number(wrapper.ProcessId), { ...wrapper, Label: 'Windows service wrapper' });
+    for (const item of all.values()) {
+        if (excluded.has(Number(item.ProcessId))) continue;
+        const command = normalize(item.CommandLine);
+        if (!belongsToRoot(command, root)) continue;
+        if (!/^node(?:\.exe)?$/i.test(item.Name || '') && !belongsToRoot(item.ExecutablePath, root)) continue;
+        const script = nodeScript(command);
+        if (/^node(?:\.exe)?$/i.test(item.Name || '') && !belongsToRoot(script, root)) continue;
+        // CLI/diagnostic sessions are maintenance processes, not the running service.
+        if (/(?:^|[\/\s"])(?:iobroker|diagwindows|diagwindowslogs)\.js(?:[\s"]|$)/i.test(command)) continue;
+        const controller = controllerScript(script, root);
+        const adapter = /\/node_modules\/iobroker\.([a-z0-9_-]+)\//i.exec(command)?.[1];
+        const instance = /(?:^|\s)--instance(?:=|\s+)["']?(\d+)\b/i.exec(command)?.[1];
+        const label = controller ? 'js-controller' : adapter && instance != null ? `${adapter}.${instance}` : 'ioBroker process';
+        if (Number(item.ProcessId) !== Number(wrapper?.ProcessId)) selected.set(Number(item.ProcessId), { ...item, Label: label });
+    }
+    changed = true;
+    while (changed) {
+        changed = false;
+        for (const item of all.values()) {
+            const id = Number(item.ProcessId);
+            const parent = selected.get(Number(item.ParentProcessId));
+            if (excluded.has(id) || selected.has(id) || !parent || !childrenOf(item, parent)) continue;
+            const command = normalize(item.CommandLine);
+            const script = nodeScript(command);
+            if (/(?:^|[\/\s"])(?:iobroker|diagwindows)\.js(?:[\s"]|$)/i.test(command)) continue;
+            // Do not absorb a second installation launched through a shared helper.
+            if ((/\/node_modules\/iobroker\./.test(script) || /[a-z]:\/.*\/controller\.js/i.test(script)) && !belongsToRoot(script, root)) continue;
+            const controller = /^node(?:\.exe)?$/i.test(item.Name || '') && (controllerScript(script, root) ||
+                (parent.Label === 'Windows service wrapper' && /^(?:\.\/)?controller\.js$/i.test(script)));
+            selected.set(id, { ...item, Label: controller ? 'js-controller' : 'ioBroker child process' });
+            changed = true;
+        }
+    }
+    const processes = [...selected.values()].map(item => ({
+        Id: Number(item.ProcessId), Label: item.Label, WorkingSet64: item.WorkingSetSize,
+    })).sort((a, b) => Number(b.WorkingSet64 || 0) - Number(a.WorkingSet64 || 0));
+    return {
+        processes,
+        complete: processes.some(item => item.Label === 'js-controller') &&
+            (!Number(service?.ProcessId) || !!wrapper) &&
+            [...selected.values()].every(item => item.CommandLine && item.WorkingSetSize != null),
+    };
+}
+
+function pagefileDescription(info, german = false) {
+    if (info.AutomaticManaged === true) return german ? 'Automatisch (Windows)' : 'Automatic (Windows)';
+    const configured = (Array.isArray(info.Configured) ? info.Configured : [info.Configured]).filter(Boolean);
+    if (configured.some(value => /^\?:\\pagefile\.sys(?:\s|$)/i.test(value))) {
+        return german ? 'Automatisch (Windows; Registry-Angabe)' : 'Automatic (Windows; registry setting)';
+    }
+    if (configured.length) return configured.map(value => String(value).replace(/\s+0\s+0$/, german ? ' (systemverwaltete Größe)' : ' (system-managed size)')).join(', ');
+    if (!info.ConfiguredAvailable || info.AutomaticManaged == null || !info.UsageAvailable) return german ? 'nicht verfügbar' : 'unavailable';
+    return german ? 'nicht konfiguriert' : 'not configured';
+}
+
+// Keep human-readable CLI tables portable even in legacy console/copy paths.
+function portableTable(value) {
+    return String(value).replace(/[─━]/g, '-').replace(/[│┃]/g, '|').replace(/[\u2500-\u257f]/g, '+');
+}
+
+// Repository versions outside simple stable releases are left unassessed rather
+// than guessing SemVer prerelease precedence or installation-specific policies.
+function cachedUpdates(repositories, active, installed) {
+    const sources = {};
+    const names = Array.isArray(active) ? active : typeof active === 'string' ? [active] : [];
+    let complete = names.length > 0 && Object.keys(installed).length > 0;
+    for (const name of names) {
+        const cached = repositories?.[name]?.json;
+        if (!cached || typeof cached !== 'object') { complete = false; continue; }
+        Object.assign(sources, cached);
+    }
+    const updates = [];
+    for (const [name, version] of Object.entries(installed)) {
+        const target = sources[name]?.version;
+        if (!target) { complete = false; continue; }
+        const parse = value => /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/.exec(value)?.slice(1).map(Number);
+        const current = parse(version), available = parse(target);
+        if (!current || !available) { complete = false; continue; }
+        const difference = available.map((part, index) => part - current[index]).find(part => part !== 0) || 0;
+        if (difference > 0) updates.push({ name, installed: version, available: target });
+    }
+    return { updates, complete, active: names };
+}
+
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates };

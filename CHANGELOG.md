@@ -1,5 +1,9 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics distinguishes the service wrapper from the controller using a live process snapshot, isolates installations and sums each process working set once
+* Windows diagnostics deduplicates overlapping logs, validates controller lifecycle messages and reports timed restart suspicions separately from controller-reported loops, considering known schedules and controller starts
+* Windows diagnostics uses explicit PowerShell encodings, portable table borders and UTF-8 reports with BOM for legacy Windows readers
+* Windows diagnostics explains automatic pagefile management and separates unavailable data from an absent pagefile; adapter update checks now read cached repositories without refreshing caches or writing admin states
 * Show console-only progress, including all live ioBroker queries, and replace each active step with its own completion time
 * Windows diagnostics lists regular and optional Windows updates separately; only regular updates produce a pending-update warning
 * Windows diagnostics masks IPv6 addresses and obtains the running controller version from the matching live host instead of historical or shortened startup logs

@@ -48,7 +48,16 @@ require('node:child_process').spawnSync = (command, args, options) => {
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (/where\\.exe$/i.test(command)) return ok(path.join(process.cwd(), 'tools', args[0]));
     if (/powershell\\.exe$/i.test(command)) {
-        const script = args.at(-1);
+        const script = args.includes('-EncodedCommand') ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : args.at(-1);
+        if (script.includes('Get-Command')) return ok(path.join(process.cwd(), 'tools', /npx/.test(script) ? 'npx.cmd' : 'npm.cmd'));
+        if (script.includes('Get-Service -ErrorAction')) return ok(JSON.stringify({Name:'ioBroker',State:'Running',StartMode:'Automatic'}));
+        if (script.includes('Win32_Service')) return ok(JSON.stringify({ProcessId:3548,PathName:path.join(process.cwd(),'daemon/iobroker.exe')}));
+        if (script.includes('Win32_Process')) return ok(JSON.stringify([
+            {ProcessId:3548,Name:'iobroker.exe',CommandLine:path.join(process.cwd(),'daemon/iobroker.exe'),WorkingSetSize:28730982},
+            {ProcessId:5108,ParentProcessId:3548,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'controller.js')+'"',WorkingSetSize:620547277},
+            {ProcessId:9999,Name:'node.exe',CommandLine:'node C:/other/controller.js',WorkingSetSize:900000000}
+        ]));
+        if (script.includes('Win32_PageFileUsage')) return ok(JSON.stringify({Configured:['?:\\\\pagefile.sys'],AutomaticManaged:true,ConfiguredAvailable:true,UsageAvailable:true,Usage:[{Name:'C:\\\\pagefile.sys',CurrentUsage:0,AllocatedBaseSize:1280,PeakUsage:0}]}));
         if (script.includes('Microsoft.Update.Session')) {
             const mode = process.env.IOB_DIAG_FIXTURE_WINDOWS_UPDATES;
             if (mode === 'metadata') {
@@ -71,7 +80,7 @@ function New-Object {
     $session
 }
 \`;
-                return realSpawnSync(command, [...args.slice(0, -1), fixture + script], options);
+                return realSpawnSync(command, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(fixture + script, 'utf16le').toString('base64')], options);
             }
             if (mode === 'unavailable') return ok('{"Available":false}');
             const regular = mode === 'optional-only' || mode === 'none' ? [] : ['Regular security update'];
@@ -95,6 +104,7 @@ function New-Object {
             if (args[1] !== 'status') throw new Error('Stopped controller must not receive live queries');
             return { status: 1, stdout: 'ioBroker is not running on this host.', stderr: '' };
         }
+        if (args[1] === 'update') throw new Error('Diagnostics must not refresh repositories or update admin states');
         if (args[1] === 'status') return ok('ioBroker is running on this host.');
         if (args[1] === 'list' && args[2] === 'hosts') {
             const remote = 'remote remote (version: 9.0.0, hostname: remote, alive, uptime: 10)';
@@ -119,7 +129,9 @@ function New-Object {
             assert.ok(report, result.stderr);
             const footer = `${label}: ${report}\n`;
             assert.ok(result.stdout.endsWith(footer), 'Report path must be the final console line');
-            const saved = fs.readFileSync(report, 'utf8');
+            const bytes = fs.readFileSync(report);
+            assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+            const saved = bytes.toString('utf8').replace(/^\uFEFF/, '');
             assert.ok(!saved.includes(report), 'Report path must not appear in the report file');
             if (extraEnv.IOB_DIAG_FIXTURE_REPORT_FAIL === 'local') {
                 assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
@@ -140,6 +152,11 @@ function New-Object {
     assert.match(full.stdout, /USB Serial \(COM3\)/);
     assert.match(full.stdout, /Restart loops detected by js-controller/);
     assert.match(full.stdout, /zigbee\.0/);
+    assert.match(full.stdout, /Windows service wrapper\s+PID 3548/);
+    assert.match(full.stdout, /js-controller\s+PID 5108/);
+    assert.doesNotMatch(full.stdout, /PID 9999/);
+    assert.match(full.stdout, /Pagefile management\s*: Automatic \(Windows\)/);
+    assert.match(full.stdout, /0 MiB used \/ 1280 MiB allocated/);
     assert.match(full.stdout, /192\.168\.1\.xxx/);
     assert.doesNotMatch(full.stdout, /192\.168\.1\.23/);
     for (const address of [...ipv6Addresses, '2001:db8::beef', '2001:db8::99']) assert.ok(!full.stdout.includes(address), address);

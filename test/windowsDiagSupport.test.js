@@ -1,0 +1,100 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('../install/windows/diagWindowsSupport');
+
+function processInfo(id, parent, command, extra = {}) {
+    return { ProcessId: id, ParentProcessId: parent, Name: 'node.exe', CommandLine: command, WorkingSetSize: 1024, CreationDate: '2026-12-13T10:00:00Z', ...extra };
+}
+
+test('assigns wrapper, controller 7/8, adapters and children exactly once across installations', () => {
+    for (const script of ['C:/ioBroker/controller.js', 'C:/ioBroker/node_modules/iobroker.js-controller/controller.js']) {
+        const snapshot = [
+            processInfo(10, 1, 'C:/ioBroker/daemon/service.exe', { Name: 'service.exe', ExecutablePath: 'C:/ioBroker/daemon/service.exe' }),
+            processInfo(20, 10, `node "${script}"`),
+            processInfo(30, 20, 'node C:/ioBroker/node_modules/iobroker.web/main.js --instance 0'),
+            processInfo(40, 30, 'helper.exe', { Name: 'helper.exe' }),
+            processInfo(50, 1, 'node C:/ioBroker-other/controller.js'),
+            processInfo(60, 1, 'node C:/ioBroker/diagWindows.js'),
+            processInfo(61, 60, 'powershell.exe', { Name: 'powershell.exe' }),
+            processInfo(70, 1, 'node C:/ioBroker/node_modules/iobroker.js-controller/iobroker.js status'),
+            processInfo(80, 20, 'node C:/second/controller.js'),
+            processInfo(90, 20, 'helper.exe', { CreationDate: '2026-12-12T10:00:00Z' }),
+        ];
+        const result = selectIobProcesses(snapshot, { ProcessId: 10, PathName: '"C:/ioBroker/daemon/service.exe"' }, 'C:/ioBroker', 60);
+        assert.deepEqual(result.processes.map(p => p.Id).sort((a,b) => a-b), [10,20,30,40]);
+        assert.equal(result.processes.find(p => p.Id === 20).Label, 'js-controller');
+        assert.equal(result.processes.find(p => p.Id === 30).Label, 'web.0');
+        assert.equal(result.processes.reduce((sum,p) => sum + p.WorkingSet64, 0), 4096);
+        assert.equal(result.complete, true);
+    }
+});
+
+test('recognizes manual starts, Unicode roots and incomplete process access', () => {
+    const root = 'C:/Haus mit Umlaut/Größe';
+    const result = selectIobProcesses([
+        processInfo(20, 1, `node "${root}/controller.js"`),
+        processInfo(30, 20, null),
+        processInfo(40, 1, 'node C:/unrelated/controller.js'),
+    ], null, root, 999);
+    assert.deepEqual(result.processes.map(p => p.Id), [20,30]);
+    assert.equal(result.complete, false);
+    assert.equal(selectIobProcesses([], null, root, 999).complete, false);
+});
+
+test('does not trust an unrelated configured service or historical PID', () => {
+    const snapshot = [processInfo(20, 1, 'node C:/unrelated/main.js')];
+    const result = selectIobProcesses(snapshot, {ProcessId:20,PathName:'C:/other/service.exe'}, 'C:/ioBroker', 999);
+    assert.deepEqual(result.processes, []);
+    assert.equal(result.complete, false);
+});
+
+test('distinguishes automatic, per-drive system-managed, fixed and unavailable pagefiles', () => {
+    assert.equal(pagefileDescription({AutomaticManaged:true}), 'Automatic (Windows)');
+    assert.match(pagefileDescription({Configured:['?:\\pagefile.sys']}), /Automatic/);
+    assert.match(pagefileDescription({Configured:['C:\\pagefile.sys 0 0','D:\\pagefile.sys 1024 4096']}), /system-managed size.*D:/);
+    assert.equal(pagefileDescription({Configured:[],Usage:[]}), 'unavailable');
+    assert.equal(pagefileDescription({AutomaticManaged:false,ConfiguredAvailable:true,UsageAvailable:true,Configured:[]}), 'not configured');
+});
+
+test('portable table borders preserve Unicode values and roundtrip through UTF-8', () => {
+    const value = portableTable('┌──┬──┐\n│ Größe │ 東京 │\n└──┴──┘');
+    assert.equal(value, '+--+--+\n| Größe | 東京 |\n+--+--+');
+    assert.equal(Buffer.from(value, 'utf8').toString('utf8'), value);
+});
+
+test('encoded Windows PowerShell command returns Unicode as UTF-8', {skip: process.platform !== 'win32'}, () => {
+    const value = 'Größe 東京 ┌─';
+    for (const codepage of [850, 1252, 65001, 932]) {
+        const script = `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(${codepage}); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; [pscustomobject]@{Value='${value}'} | ConvertTo-Json -Compress`;
+        const result = spawnSync('powershell.exe', ['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')], {encoding:'utf8', windowsHide:true, timeout:10000});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).Value, value, `Initial codepage ${codepage}`);
+    }
+});
+
+test('Windows PowerShell recognizes a BOM report without an explicit input encoding', {skip: process.platform !== 'win32'}, t => {
+    const file = path.join(os.tmpdir(), `iob-diag-encoding-${randomUUID()}.txt`);
+    t.after(() => fs.unlinkSync(file));
+    const value = 'Größe 東京';
+    fs.writeFileSync(file, '\uFEFF' + value, 'utf8');
+    const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-Content -Raw -LiteralPath '${file.replace(/'/g, "''")}' | ForEach-Object { [pscustomobject]@{Text=$_.ToString()} } | ConvertTo-Json -Compress`;
+    const result = spawnSync('powershell.exe', ['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')], {encoding:'utf8',windowsHide:true,timeout:10000});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).Text,value);
+});
+
+test('cached update assessment needs no refresh and leaves missing/prerelease versions unknown', () => {
+    const repositories = {stable:{json:{web:{version:'7.10.0'},admin:{version:'8.0.0'}}}};
+    assert.deepEqual(cachedUpdates(repositories, 'stable', {web:'7.9.9',admin:'9.0.0'}), {
+        updates:[{name:'web',installed:'7.9.9',available:'7.10.0'}],complete:true,active:['stable'],
+    });
+    assert.equal(cachedUpdates(repositories, 'missing', {web:'7.0.0'}).complete, false);
+    assert.equal(cachedUpdates(repositories, 'stable', {web:'8.0.0-beta.1'}).complete, false);
+});

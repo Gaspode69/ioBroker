@@ -10,8 +10,10 @@ einen Diagnosebericht im `log`-Verzeichnis der Installation an; falls das nicht 
 Windows-Temp-Verzeichnis verwendet. Zusätzlich wird der Puffer des aktuellen Konsolenfensters
 vergrößert, ohne dessen sichtbare Größe zu verändern.
 
-Die Diagnose fragt Windows Update und die für ioBroker konfigurierten Repositories ab. Dafür ist je
-nach System eine Internetverbindung erforderlich. Die Abfragen installieren nichts.
+Die Diagnose fragt Windows Update ab; dafür kann eine Internetverbindung erforderlich sein.
+ioBroker-Updates werden ausschließlich anhand der gespeicherten Repository-Caches bewertet. Die
+Diagnose aktualisiert diese Caches nicht und schreibt keine Admin-Update-States. Fehlende Cache-Daten
+und Vorabversionen können zu einem unbekannten Update-Status führen.
 
 ## Quellcode und Sicherheit prüfen
 
@@ -24,16 +26,18 @@ Die wichtigsten Dateien sind:
 
 - [`install/windows/diagWindows.js`](../install/windows/diagWindows.js): Hauptprogramm und Windows-Abfragen
 - [`install/windows/diagWindowsLogs.js`](../install/windows/diagWindowsLogs.js): begrenzte Analyse der ioBroker-Logs
+- [`install/windows/diagWindowsSupport.js`](../install/windows/diagWindowsSupport.js): Zuordnung aktueller Prozesse, Pagefile-Darstellung und Cache-Auswertung
 - [`lib-npx/installSetup.js`](../lib-npx/installSetup.js): spätere Einbindung des Befehls `iob diag`
 - [`test/windowsDiag.test.js`](../test/windowsDiag.test.js): grundlegende Windows-Tests
 - [`test/windowsDiagIntegration.test.js`](../test/windowsDiagIntegration.test.js): Integrationstest mit kontrollierten Antworten
 - [`test/windowsDiagLogs.test.js`](../test/windowsDiagLogs.test.js): Tests der Logauswertung und Lesebegrenzungen
+- [`test/windowsDiagSupport.test.js`](../test/windowsDiagSupport.test.js): Prozess-, Pagefile-, Unicode- und Cache-Tests
 
 ## Voraussetzungen
 
 - eine vorhandene ioBroker-Installation unter Windows
 - die **ioBroker Command Line** aus dem Windows-Startmenü
-- Internetzugriff zum Klonen des Branches sowie für Update- und Repository-Abfragen
+- Internetzugriff zum Klonen des Branches sowie gegebenenfalls für Windows-Update-Abfragen
 
 Git und Node.js werden bei einer regulären ioBroker-Windows-Installation bereits bereitgestellt.
 
@@ -117,6 +121,29 @@ Am Ende zeigt die Diagnose den Pfad des gespeicherten Berichts an. IP-, IPv6- un
 standardmäßig maskiert. Der Bericht kann trotzdem Benutzernamen, Hostnamen, Installationspfade,
 Prozessnamen, Adapterkonfigurationen und Inhalte aus ioBroker-Logs enthalten. Er muss deshalb vor
 einer Veröffentlichung vollständig auf persönliche oder sicherheitsrelevante Daten geprüft werden.
+
+Der Bericht wird mit UTF-8-BOM gespeichert, damit auch PowerShell 5.1 und ältere Windows-Werkzeuge
+die Zeichencodierung erkennen. Bei Zeichenfehlern in kopiertem Text bitte den gespeicherten Bericht
+zum Vergleich öffnen. Tabellen verwenden portable ASCII-Rahmen.
+
+Die Prozessliste trennt den Windows-Dienstwrapper vom Controller und berücksichtigt zugehörige
+Kindprozesse. Jede PID zählt nur einmal. Die Working-Set-Summe enthält gemeinsam genutzte Seiten
+und ist deshalb kein exklusiver physischer Speicherverbrauch. Fehlende Leserechte oder ein nicht
+erkennbarer Controller werden als unvollständige Prozesszuordnung angezeigt. Die Daten sind eine
+Momentaufnahme; kurzlebige oder vollständig abgekoppelte Prozesse lassen sich nicht immer zuordnen.
+
+Die Logauswertung zählt passende Controller-Prozessstartmeldungen und dedupliziert identische,
+datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen innerhalb einer Datei
+bleiben erhalten. Speicherlimits für Deduplizierung und Ereignisse werden bei Erreichen angezeigt.
+Compact-Instanzstarts ohne eigenen Prozess sind keine Prozessstartmeldungen.
+
+Vom Controller ausdrücklich gemeldete Restart-Loops und zeitliche Auffälligkeiten werden getrennt
+angezeigt. Die Heuristik sucht mindestens fünf Starts derselben Instanz auf demselben Host innerhalb
+von fünf Minuten. Die erste Minute nach einem Controllerstart wird ausgenommen. Aktuell bekannte
+Zeitpläne, einmalige Starts und geplante Neustarts werden ausgenommen. Dafür werden höchstens zehn
+Instanzkonfigurationen mit insgesamt zehn Sekunden Zeitbudget gelesen. Fehlende Konfigurationen
+bleiben unbewertet. Historische Konfigurationen und Absichten sind aus diesen Daten nicht beweisbar;
+ein Verdacht ist kein bestätigter Loop und null Meldungen schließen Loops nicht aus.
 
 Für eine Rückmeldung sind besonders hilfreich:
 

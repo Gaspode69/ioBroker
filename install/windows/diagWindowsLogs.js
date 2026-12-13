@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createGunzip } = require('node:zlib');
+const { createHash } = require('node:crypto');
 
 // Diagnostic checks inspired by Thomas Braun's Windows port of diag.sh:
 // https://github.com/Grothesk242/ioBroker/commit/68a0e80165159fe6f1a3e1834cd7bbf5fbf01fa6
@@ -79,8 +80,14 @@ async function readLog(file, maxBytes) {
 async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
     const result = {
         errors: 0, warnings: 0, starts: 0, restarts: 0, truncated: 0, nulFiles: 0,
-        analysed: 0, skipped: [], controllerVersion: null,
+        analysed: 0, skipped: [], controllerVersion: null, duplicates: 0, dedupLimited: false,
+        firstTime: null, lastTime: null, events: [], eventLimitReached: false, rapidStarts: new Map(),
         processIds: new Map(), byInstance: new Map(), startsByInstance: new Map(), loopsByInstance: new Map(),
+    };
+    const seen = new Map();
+    const pidTimes = new Map();
+    const addEvent = event => {
+        if (result.events.length < 250000) result.events.push(event); else result.eventLimitReached = true;
     };
     for (const file of files) {
         let content;
@@ -96,10 +103,41 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
         if (content.includes('\0')) result.nulFiles++;
         content = content.replace(/\0/g, '').replace(/\x1b\[[0-9;]*m/g, '');
         for (const row of content.split(/\r?\n/)) {
-            const controllerStart = /iobroker\.js-controller version\s+([^\s]+)\s+js-controller starting/i.exec(row);
+            const parsed = /^(?:(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?))?\s*)?\s*-\s*(silly|debug|info|warn|warning|error):\s+(.+)$/i.exec(row);
+            if (!parsed) continue;
+            const timestamp = parsed[1] ? `${parsed[1]} ${parsed[2] || '00:00:00'}` : null;
+            const time = timestamp ? Date.parse(timestamp.replace(' ', 'T')) : NaN;
+            if (Number.isFinite(time)) {
+                if (!result.firstTime || timestamp < result.firstTime) result.firstTime = timestamp;
+                if (!result.lastTime || timestamp > result.lastTime) result.lastTime = timestamp;
+                const key = createHash('sha256').update(row).digest('hex');
+                const previous = seen.get(key);
+                let duplicate = false;
+                if (previous) {
+                    if (previous.file !== file) {
+                        previous.maximum = Math.max(previous.maximum, previous.count);
+                        previous.file = file;
+                        previous.count = 0;
+                    }
+                    previous.count++;
+                    duplicate = previous.count <= previous.maximum;
+                } else if (seen.size < 250000) {
+                    // Preserve same-millisecond repeats: overlapping files contribute
+                    // the largest occurrence count, not merely one identical row.
+                    seen.set(key, { file, count: 1, maximum: 0 });
+                } else result.dedupLimited = true;
+                if (duplicate) { result.duplicates++; continue; }
+            }
+            const message = parsed[4];
+            const host = /^host\.([^\s]+)\s+(.+)$/i.exec(message);
+            const controllerStart = host && /^iobroker\.js-controller version\s+([^\s]+)\s+js-controller starting\b/i.exec(host[2]);
             if (controllerStart) result.controllerVersion = controllerStart[1];
-            const processMatch = /\b([a-z][a-z0-9_-]*\.\d+) \((\d+)\)/i.exec(row);
-            if (processMatch) result.processIds.set(processMatch[1], Number(processMatch[2]));
+            if (controllerStart && parsed[2] && Number.isFinite(time)) addEvent({ type: 'controller', host: host[1], time });
+            const processMatch = /^([a-z][a-z0-9_-]*\.\d+) \((\d+)\)/i.exec(message);
+            if (processMatch && Number.isFinite(time) && time >= (pidTimes.get(processMatch[1]) ?? -Infinity)) {
+                result.processIds.set(processMatch[1], Number(processMatch[2]));
+                pidTimes.set(processMatch[1], time);
+            }
             const entry = /\s-\s(error|warn(?:ing)?):\s+(.+)/i.exec(row);
             if (entry) {
                 const isError = entry[1].toLowerCase() === 'error';
@@ -110,20 +148,56 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
                 if (isError) count.errors++; else count.warnings++;
                 result.byInstance.set(instance, count);
             }
-            const instance = /\bsystem\.adapter\.([a-z0-9_-]+\.\d+)\b/i.exec(row)?.[1];
-            if (/\bstarted with pid\b/i.test(row) && instance) {
+            const start = host && /^instance system\.adapter\.([a-z0-9_-]+\.\d+)(?: in version "[^"]*"(?: \(non-npm: .*\))?)? started with pid (\d+)\s*$/i.exec(host[2]);
+            if (start && parsed[3].toLowerCase() === 'info') {
+                const instance = start[1];
                 result.starts++;
                 result.startsByInstance.set(instance, (result.startsByInstance.get(instance) || 0) + 1);
+                if (parsed[2] && Number.isFinite(time)) addEvent({ type: 'start', host: host[1], instance, time });
             }
-            // An ordinary scheduled restart is not a restart loop.
-            if (/\brestart loop detected\b/i.test(row)) {
+            const loop = host && /^(?:Do not restart adapter|instance) system\.adapter\.([a-z0-9_-]+\.\d+)(?: because)? restart loop detected\s*$/i.exec(host[2]);
+            if (loop && /^(?:error|warn|warning)$/i.test(parsed[3])) {
                 result.restarts++;
-                const label = instance || 'unknown';
+                const label = loop[1];
                 result.loopsByInstance.set(label, (result.loopsByInstance.get(label) || 0) + 1);
             }
         }
     }
+    result.rapidStarts = findRapidStarts(result.events);
     return result;
 }
 
-module.exports = { getLogFiles, analyseLogs };
+function findRapidStarts(events) {
+    const sessions = new Map();
+    const windows = new Map();
+    const rapid = new Map();
+    for (const event of [...events].sort((a, b) => a.time - b.time || Number(b.type === 'controller') - Number(a.type === 'controller'))) {
+        if (event.type === 'controller') {
+            sessions.set(event.host, event.time);
+            for (const key of windows.keys()) if (key.startsWith(event.host + '\0')) windows.delete(key);
+            continue;
+        }
+        // Bulk adapter starts immediately after a controller restart are expected.
+        if (event.time - (sessions.get(event.host) ?? -Infinity) < 60000) continue;
+        const key = `${event.host}\0${event.instance}`;
+        const times = (windows.get(key) || []).filter(time => event.time - time <= 300000);
+        times.push(event.time);
+        windows.set(key, times);
+        if (times.length >= 5) rapid.set(key, { host: event.host, instance: event.instance, count: times.length });
+    }
+    return rapid;
+}
+
+function classifyRapidStarts(rapidStarts, instanceConfig) {
+    const suspected = [], unclassified = [];
+    for (const burst of rapidStarts.values()) {
+        const config = instanceConfig.get(burst.instance);
+        // Current configuration is supporting evidence, not proof of historical intent.
+        if (config?.host && config.host !== burst.host) { unclassified.push(burst); continue; }
+        if (config && (['schedule', 'once', 'extension'].includes(config.mode) || config.restartSchedule)) continue;
+        (config?.mode === 'daemon' ? suspected : unclassified).push(burst);
+    }
+    return { suspected, unclassified };
+}
+
+module.exports = { getLogFiles, analyseLogs, classifyRapidStarts };

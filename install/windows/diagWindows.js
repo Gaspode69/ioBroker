@@ -9,9 +9,10 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
-const { getLogFiles: findLogFiles, analyseLogs } = require('./diagWindowsLogs');
+const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-10';
+const VERSION = '2026-12-13';
 const TIMEOUT = 15000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
 const args = rawArgs.filter(arg => arg !== '--allow-root');
@@ -119,7 +120,9 @@ function run(command, commandArgs, options = {}) {
 function powershell(script, timeout) {
     const utf8Script = '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
         '$OutputEncoding = [Console]::OutputEncoding; ' + script;
-    return run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', utf8Script], { timeout });
+    // UTF-16LE EncodedCommand also preserves Unicode paths independently of the
+    // calling shell's codepage. Output remains explicitly UTF-8, including pipes.
+    return run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(utf8Script, 'utf16le').toString('base64')], { timeout });
 }
 
 function powershellJson(script, fallback, timeout) {
@@ -145,10 +148,28 @@ function npmVersion(tool) {
     return npmCommand(tool, ['--version']);
 }
 
+function getCachedUpdates() {
+    const readObject = id => {
+        const result = iob(['object', 'get', id]);
+        try { return result.ok ? JSON.parse(result.stdout) : null; } catch { return null; }
+    };
+    const config = readObject('system.config');
+    const repositories = readObject('system.repositories');
+    const installed = {};
+    try {
+        for (const name of fs.readdirSync(path.join(rootDir, 'node_modules'))) {
+            if (!/^iobroker\.[a-z0-9_-]+$/i.test(name)) continue;
+            const version = packageVersion(name);
+            if (version) installed[name.slice('iobroker.'.length)] = version;
+        }
+    } catch { /* Missing installation: leave update status unknown. */ }
+    return cachedUpdates(repositories?.native?.repositories, config?.common?.activeRepo, installed);
+}
+
 function npmCommand(tool, commandArgs, timeout = TIMEOUT) {
     const candidates = [path.dirname(process.execPath)];
     if (process.platform === 'win32') {
-        const found = run('where.exe', [`${tool}.cmd`]);
+        const found = powershell(`Get-Command '${tool}.cmd' -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }`);
         if (found.ok) candidates.push(...found.stdout.split(/\r?\n/).map(file => path.dirname(file)));
     }
     for (const directory of candidates) {
@@ -226,8 +247,14 @@ function createReport() {
             fs.mkdirSync(directory, { recursive: true });
             reportPath = path.join(directory, filename);
             handle = fs.openSync(reportPath, 'wx', 0o600);
+            // Legacy Windows tools otherwise guess ANSI when opening UTF-8 files.
+            fs.writeSync(handle, '\uFEFF');
             break;
         } catch {
+            if (handle != null) {
+                try { fs.closeSync(handle); } catch { /* Continue with fallback. */ }
+                handle = undefined;
+            }
             reportPath = undefined;
         }
     }
@@ -360,9 +387,9 @@ function getService() {
         null,
     );
     if (result?.Name) {
-        const query = run('sc.exe', ['queryex', result.Name]);
-        const processId = /PID\s*:\s*(\d+)/i.exec(query.stdout)?.[1];
-        if (processId && processId !== '0') result.ProcessId = Number(processId);
+        const name = result.Name.replace(/'/g, "''");
+        const details = powershellJson(`Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name -eq '${name}' } | Select-Object ProcessId,PathName`, null);
+        if (details) Object.assign(result, details);
     }
     return { configuredName, details: result };
 }
@@ -484,10 +511,12 @@ function getPhysicalDisks() {
 
 function getPagefiles() {
     const script = [
-        "$configured = @((Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management' -Name PagingFiles -ErrorAction SilentlyContinue).PagingFiles)",
+        '$configured = @(); $configuredAvailable = $false; $usageAvailable = $false; $automatic = $null',
+        "try { $configured = @((Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management' -Name PagingFiles -ErrorAction Stop).PagingFiles); $configuredAvailable = $true } catch {}",
         '$usage = @()',
-        'try { $usage = @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage) } catch {}',
-        '[pscustomobject]@{ Configured = $configured; Usage = $usage }',
+        'try { $usage = @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage); $usageAvailable = $true } catch {}',
+        'try { $automatic = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).AutomaticManagedPagefile } catch {}',
+        '[pscustomobject]@{ Configured = $configured; Usage = $usage; AutomaticManaged = $automatic; ConfiguredAvailable = $configuredAvailable; UsageAvailable = $usageAvailable }',
     ].join('; ');
     return powershellJson(script, { Configured: [], Usage: [] }, 15000);
 }
@@ -499,7 +528,7 @@ function getPorts() {
     if (fromPowerShell.length) return fromPowerShell;
 
     // Get-NetTCPConnection may require rights which a regular ioBroker user does not have.
-    const netstat = run('netstat.exe', ['-ano', '-p', 'tcp']);
+    const netstat = powershell('netstat.exe -ano -p tcp');
     if (!netstat.ok) return [];
     const processes = new Map(asArray(powershellJson(
         "Get-Process | Select-Object Id,@{n='Process';e={$_.ProcessName}}",
@@ -532,7 +561,7 @@ function getUdpEndpoints() {
     ));
     if (fromPowerShell.length) return uniqueEndpoints(fromPowerShell);
 
-    const netstat = run('netstat.exe', ['-ano', '-p', 'udp']);
+    const netstat = powershell('netstat.exe -ano -p udp');
     if (!netstat.ok) return [];
     const processes = new Map(asArray(powershellJson(
         "Get-Process | Select-Object Id,@{n='Process';e={$_.ProcessName}}",
@@ -624,14 +653,10 @@ function getHistoryStats() {
     };
 }
 
-function getIobProcessMemory(processLabels) {
-    const ids = [...processLabels.keys()].filter(id => Number.isInteger(id) && id > 0);
-    if (!ids.length) return [];
-    const script = `Get-Process -Id @(${ids.join(',')}) -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,WorkingSet64,CPU`;
-    return asArray(powershellJson(script, [], 15000)).map(processInfo => ({
-        ...processInfo,
-        Label: processLabels.get(Number(processInfo.Id)) || processInfo.ProcessName,
-    })).sort((a, b) => Number(b.WorkingSet64) - Number(a.WorkingSet64));
+function getIobProcessMemory(service) {
+    const snapshot = powershellJson('Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,WorkingSetSize,@{n="CreationDate";e={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString("o")}}}', null, 15000);
+    if (snapshot == null) return { processes: [], complete: false };
+    return selectIobProcesses(asArray(snapshot), service.details, rootDir, process.pid);
 }
 
 function getLogFiles() {
@@ -699,6 +724,16 @@ async function main() {
     progress(4, l('Analysing ioBroker log files', 'ioBroker-Logdateien werden analysiert'));
     const logFiles = getLogFiles();
     const logAnalysis = await analyseLogs(logFiles);
+    const instanceConfig = new Map();
+    const candidates = [...new Set([...logAnalysis.rapidStarts.values()].map(item => item.instance))];
+    // Bound extra read-only CLI queries; unknown configurations remain unclassified.
+    const metadataDeadline = Date.now() + 10000;
+    if (queryLiveIob) for (const instance of candidates.slice(0, 10)) {
+        if (Date.now() >= metadataDeadline) break;
+        const result = iob(['object', 'get', `system.adapter.${instance}`, 'common'], Math.min(2000, metadataDeadline - Date.now()));
+        try { if (result.ok) instanceConfig.set(instance, JSON.parse(result.stdout)); } catch { /* unavailable */ }
+    }
+    const restartBursts = classifyRapidStarts(logAnalysis.rapidStarts, instanceConfig);
     const hasIobInstallation = fs.existsSync(path.join(rootDir, 'iobroker-data'));
 
     progress(5, l('Reading Windows events and services', 'Windows-Ereignisse und -Dienste werden gelesen'));
@@ -727,13 +762,13 @@ async function main() {
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
 
     progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
-    const adapterUpdateResult = queryLiveIob ? iob(['update', summaryOnly ? '-u' : '-i'], 20000) : notRunningResult;
+    const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [] };
     const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : notRunningResult;
     const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : notRunningResult;
-    const pendingIobUpdates = adapterUpdateResult.ok
-        ? (adapterUpdateResult.stdout.match(/Updat(?:able|eable)/gi) || []).length
+    const pendingIobUpdates = adapterUpdates.complete
+        ? adapterUpdates.updates.length
         : l('unknown', 'unbekannt');
-    const activeRepository = /(?:Used repository|Active repo\(s\)):\s*([^\s\r\n]+)/i.exec(adapterUpdateResult.stdout)?.[1] || null;
+    const activeRepository = adapterUpdates.active.join(', ') || null;
     const adminObjectResult = queryLiveIob ? iob(['object', 'get', 'system.adapter.admin.0'], 10000) : notRunningResult;
     let adminAuth = null;
     try {
@@ -747,9 +782,8 @@ async function main() {
     const stateCount = statesResult.ok ? statesResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
 
     progress(11, l('Reading ioBroker process information', 'ioBroker-Prozessinformationen werden gelesen'));
-    const processLabels = new Map([...logAnalysis.processIds.entries()].map(([label, id]) => [id, label]));
-    if (service.details?.ProcessId) processLabels.set(Number(service.details.ProcessId), 'js-controller');
-    const iobProcesses = getIobProcessMemory(processLabels);
+    const processMemory = getIobProcessMemory(service);
+    const iobProcesses = processMemory.processes;
     const iobProcessMemoryTotal = iobProcesses.reduce((total, processInfo) => total + Number(processInfo.WorkingSet64 || 0), 0);
 
     function collectWarnings() {
@@ -793,7 +827,7 @@ async function main() {
         if (adminAuth === false) {
             warnings.push(l('Admin login is not enforced.', 'Die Anmeldung am Admin ist nicht erzwungen.'));
         }
-        if (!asArray(pagefiles.Configured).filter(Boolean).length && !asArray(pagefiles.Usage).length) {
+        if (pagefileDescription(pagefiles) === 'not configured' && !asArray(pagefiles.Usage).length) {
             warnings.push(l('No Windows pagefile is configured.', 'Es ist keine Windows-Auslagerungsdatei konfiguriert.'));
         }
         if (windowsUpdates?.Available && Number(windowsUpdates.Regular.Count) > 0) {
@@ -835,6 +869,22 @@ async function main() {
     const diagnosticWarnings = collectWarnings();
     finishProgress();
 
+    function printLogAssessment() {
+        line(l('Log period (local)', 'Logzeitraum (lokal)'), logAnalysis.firstTime ? `${logAnalysis.firstTime} - ${logAnalysis.lastTime}` : l('unknown', 'unbekannt'));
+        line(l('Duplicate log entries', 'Doppelte Logeinträge'), logAnalysis.duplicates);
+        if (logAnalysis.dedupLimited) console.log(l('Deduplication limit reached; some overlaps may remain.', 'Deduplizierungslimit erreicht; Überschneidungen können verbleiben.'));
+        if (logAnalysis.eventLimitReached) console.log(l('Start-event limit reached; burst analysis is incomplete.', 'Limit für Startereignisse erreicht; zeitliche Analyse ist unvollständig.'));
+        line(l('Controller-reported loops', 'Vom Controller gemeldete Loops'), logAnalysis.restarts);
+        line(l('Suspected restart bursts', 'Verdächtige Neustartfolgen'), restartBursts.suspected.length);
+        line(l('Unclassified start bursts', 'Unbewertete Startfolgen'), restartBursts.unclassified.length);
+        for (const item of restartBursts.suspected) line(`  ${item.instance}`, `${item.count} ${l('starts within 5 minutes', 'Starts innerhalb von 5 Minuten')}`);
+        for (const item of restartBursts.unclassified) line(`  ${item.instance}`, `${item.count} ${l('starts/5 min; configuration unknown or host changed', 'Starts/5 Min.; Konfiguration unbekannt oder Host gewechselt')}`);
+        console.log(l(
+            'Burst heuristic: >=5 starts/5 min; first minute after controller startup excluded. Current schedules are excluded when known. Findings are hints; zero does not rule out loops.',
+            'Startfolgen: >=5 Starts/5 Min.; erste Minute nach Controllerstart ausgenommen. Aktuell bekannte Zeitpläne werden ausgenommen. Hinweise, kein Beweis; null schließt Loops nicht aus.',
+        ));
+    }
+
     function printSummary() {
         console.log('```text');
         console.log(`========================== ${text.summary} ==========================`);
@@ -847,13 +897,15 @@ async function main() {
         line(l('Memory', 'Arbeitsspeicher'), german
             ? `${formatBytes(os.totalmem() - os.freemem())} verwendet / ${formatBytes(os.totalmem())}`
             : `${formatBytes(os.totalmem() - os.freemem())} used / ${formatBytes(os.totalmem())}`);
-        line(l('ioBroker process memory', 'ioBroker-Prozessspeicher'), iobProcesses.length
+        line(l('ioBroker working sets', 'ioBroker-Working-Sets'), iobProcesses.length
             ? `${formatBytes(iobProcessMemoryTotal)} (${iobProcesses.length} ${l('processes', 'Prozesse')})`
             : l('unavailable', 'nicht verfügbar'));
         const pagefileUsage = asArray(pagefiles.Usage);
         line(l('Pagefile', 'Auslagerungsdatei'), pagefileUsage.length
             ? `${pagefileUsage.reduce((sum, item) => sum + Number(item.CurrentUsage || 0), 0)} MiB / ${pagefileUsage.reduce((sum, item) => sum + Number(item.AllocatedBaseSize || 0), 0)} MiB`
-            : (asArray(pagefiles.Configured).filter(Boolean).join(', ') || l('not configured', 'nicht konfiguriert')));
+            : pagefileDescription(pagefiles, german));
+        line(l('Pagefile management', 'Auslagerungsdatei-Verwaltung'), pagefileDescription(pagefiles, german));
+        line(l('Process assignment', 'Prozesszuordnung'), processMemory.complete ? l('controller identified; snapshot', 'Controller erkannt; Momentaufnahme') : l('incomplete / unavailable', 'unvollständig / nicht verfügbar'));
         line('Node.js', nodeVersion);
         line(l('Recommended Node.js', 'Empfohlenes Node.js'), versions.nodeJsRecommended || l('unknown', 'unbekannt'));
         line('npm / npx', `${npmResult.stdout || 'not found'} / ${npxResult.stdout || 'not found'}`);
@@ -864,7 +916,7 @@ async function main() {
             ? `${localizedServiceValue(service.details.State)}, ${localizedServiceValue(service.details.StartMode)}`
             : l('not found', 'nicht gefunden'));
         line(l('Active instances', 'Aktive Instanzen'), activeInstances);
-        line(l('Pending ioBroker updates', 'Offene ioBroker-Updates'), pendingIobUpdates);
+        line(l('Pending updates (cache)', 'Offene Updates (Cache)'), pendingIobUpdates);
         line(l('Regular Windows updates', 'Reguläre Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Regular.Count : l('unavailable', 'nicht verfügbar'));
         line(l('Optional Windows updates', 'Optionale Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Optional.Count : l('unavailable', 'nicht verfügbar'));
         line(l('Windows reboot pending', 'Windows-Neustart ausstehend'), localizedBoolean(rebootReasons.length > 0));
@@ -873,7 +925,7 @@ async function main() {
         line(l('Latest local backup', 'Letztes lokales Backup'), backupDescription(backup));
         line(l('Log errors / warnings', 'Logfehler / Warnungen'), `${logAnalysis.errors} / ${logAnalysis.warnings}`);
         line(l('Sampled / skipped logs', 'Logstichproben / übersprungen'), `${logAnalysis.truncated} / ${logAnalysis.skipped.length}`);
-        line(l('Restart-loop indicators', 'Hinweise auf Neustartschleifen'), logAnalysis.restarts);
+        printLogAssessment();
         for (const [instance, count] of logAnalysis.loopsByInstance) line(`  ${instance}`, count);
         line(l('Logs containing NUL bytes', 'Logs mit NUL-Bytes'), logAnalysis.nulFiles);
         line(l('Critical/error events', 'Kritische/Fehler-Ereignisse'), windowsEvents
@@ -933,7 +985,7 @@ async function main() {
     if (rebootReasons.length) line(l('Reboot reasons', 'Neustartgründe'), rebootReasons.join(', '));
 
     heading(text.time);
-    line(l('Local time', 'Lokale Zeit'), new Date().toString());
+    line(l('Local time', 'Lokale Zeit'), new Date().toLocaleString('sv-SE', { hour12: false }));
     line('UTC', new Date().toISOString());
     line(l('Timezone', 'Zeitzone'), Intl.DateTimeFormat().resolvedOptions().timeZone || l('unknown', 'unbekannt'));
 
@@ -992,17 +1044,19 @@ async function main() {
         for (const processInfo of iobProcesses) {
             console.log(`  ${String(processInfo.Label).padEnd(28)} PID ${String(processInfo.Id).padEnd(7)} ${formatBytes(processInfo.WorkingSet64)}`);
         }
-        line(l('Total ioBroker memory', 'ioBroker-Speicher gesamt'), formatBytes(iobProcessMemoryTotal));
+        line(l('ioBroker working-set sum', 'ioBroker-Working-Set-Summe'), formatBytes(iobProcessMemoryTotal));
+        console.log(l('Working sets include shared pages; this is not unique physical memory usage.', 'Working Sets enthalten gemeinsam genutzte Seiten; dies ist kein exklusiver physischer Speicherverbrauch.'));
     } else {
         console.log(l('No running ioBroker processes could be assigned.', 'Es konnten keine laufenden ioBroker-Prozesse zugeordnet werden.'));
     }
+    line(l('Process assignment', 'Prozesszuordnung'), processMemory.complete ? l('controller identified; snapshot', 'Controller erkannt; Momentaufnahme') : l('incomplete / unavailable', 'unvollständig / nicht verfügbar'));
     const pagefileUsage = asArray(pagefiles.Usage);
-    line(l('Pagefile configuration', 'Auslagerungsdatei-Konfiguration'), asArray(pagefiles.Configured).filter(Boolean).join(', ') || l('not configured', 'nicht konfiguriert'));
+    line(l('Pagefile management', 'Auslagerungsdatei-Verwaltung'), pagefileDescription(pagefiles, german));
     if (pagefileUsage.length) {
         for (const pagefile of pagefileUsage) {
-            line(pagefile.Name || l('Pagefile', 'Auslagerungsdatei'), `${pagefile.CurrentUsage} MiB / ${pagefile.AllocatedBaseSize} MiB (${l('peak', 'Spitze')}: ${pagefile.PeakUsage} MiB)`);
+            line(pagefile.Name || l('Pagefile', 'Auslagerungsdatei'), `${pagefile.CurrentUsage} MiB ${l('used', 'genutzt')} / ${pagefile.AllocatedBaseSize} MiB ${l('allocated', 'zugewiesen')} (${l('peak', 'Spitze')}: ${pagefile.PeakUsage} MiB)`);
         }
-    } else if (asArray(pagefiles.Configured).filter(Boolean).length) {
+    } else if (!pagefiles.UsageAvailable || asArray(pagefiles.Configured).filter(Boolean).length) {
         line(l('Pagefile usage', 'Auslagerungsdatei-Auslastung'), l('unavailable', 'nicht verfügbar'));
     }
 
@@ -1071,11 +1125,13 @@ async function main() {
     console.log('\nInstances:');
     console.log(mask(instanceResult.stdout || instanceResult.stderr || 'not available'));
     console.log('\nRepositories:');
-    console.log(mask(repositoriesResult.stdout || repositoriesResult.stderr || 'not available'));
+    console.log(mask(portableTable(repositoriesResult.stdout || repositoriesResult.stderr || 'not available')));
     console.log('\nInstalled adapters:');
-    console.log(mask(installedAdaptersResult.stdout || installedAdaptersResult.stderr || 'not available'));
+    console.log(mask(portableTable(installedAdaptersResult.stdout || installedAdaptersResult.stderr || 'not available')));
     console.log('\nAdapter versions and update status:');
-    console.log(mask(adapterUpdateResult.stdout || adapterUpdateResult.stderr || 'not available'));
+    console.log(l('Stored repository cache only; no repository refresh or state changes. Prerelease versions are left unassessed.', 'Nur gespeicherter Repository-Cache; keine Aktualisierung oder State-Änderung. Vorabversionen werden nicht bewertet.'));
+    line(l('Pending updates (cache)', 'Offene Updates (Cache)'), pendingIobUpdates);
+    for (const update of adapterUpdates.updates) line(update.name, `${update.installed} -> ${update.available}`);
 
     heading(text.data);
     line(l('Objects', 'Objekte'), objectCount == null ? l('unavailable', 'nicht verfügbar') : objectCount);
@@ -1129,8 +1185,8 @@ async function main() {
     ));
     line('Errors', logAnalysis.errors);
     line('Warnings', logAnalysis.warnings);
-    line('Adapter starts', logAnalysis.starts);
-    line('Restart-loop indicators', logAnalysis.restarts);
+    line(l('Process start messages', 'Prozessstartmeldungen'), logAnalysis.starts);
+    printLogAssessment();
     console.log(`\n${l('Instance starts', 'Instanzstarts')}:`);
     for (const [instance, count] of [...logAnalysis.startsByInstance].sort((a, b) => b[1] - a[1])) line(`  ${instance}`, count);
     if (logAnalysis.loopsByInstance.size) {
