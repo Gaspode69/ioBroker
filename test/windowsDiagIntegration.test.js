@@ -14,11 +14,12 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
         assert.ok(path.basename(root).startsWith('iob-diag-output-'));
         fs.rmSync(root, { recursive: true, force: true });
     });
-    for (const dir of ['iobroker-data', 'node_modules/iobroker.js-controller', 'log', 'tools/node_modules/npm/bin']) {
+    for (const dir of ['iobroker-data', 'node_modules/iobroker.js-controller', 'node_modules/iobroker.web', 'log', 'tools/node_modules/npm/bin']) {
         fs.mkdirSync(path.join(root, dir), { recursive: true });
     }
     fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/iobroker.js'), '');
     fs.writeFileSync(path.join(root, 'node_modules/iobroker.js-controller/package.json'), '{"version":"8.0.0-beta.7"}');
+    fs.writeFileSync(path.join(root, 'node_modules/iobroker.web/package.json'), '{"version":"9.1.4"}');
     fs.writeFileSync(path.join(root, 'iobroker-data/iobroker.json'), '{"system":{"hostname":"test-local"}}');
     const ipv6Addresses = ['fe80::723e:7ca:789d:a5aa%56', '2001:db8::1234', '2001:DB8:0:1:2:3:4:5', '::ffff:192.0.2.128', 'fe80::1%Ethernet_2'];
     for (const tool of ['npm', 'npx']) fs.writeFileSync(path.join(root, `tools/node_modules/npm/bin/${tool}-cli.js`), '');
@@ -134,9 +135,11 @@ function New-Object {
         if (args[1] === 'list' && args[2] === 'hosts') {
             const remote = 'remote remote (version: 9.0.0, hostname: remote, alive, uptime: 10)';
             if (process.env.IOB_DIAG_FIXTURE_HOST_MISSING) return ok(remote);
-            const version = process.env.IOB_DIAG_FIXTURE_HOST_OLD ? '7.0.0' : '8.0.0-beta.7';
+            const version = process.env.IOB_DIAG_FIXTURE_HOST_OLD ? '7.0.0' : process.env.IOB_DIAG_FIXTURE_HOST_BASE ? '8.0.0' : '8.0.0-beta.7';
             return ok(remote + '\\n' + 'test-local Local Controller (version: ' + version + ', hostname: test-local  , alive, uptime: 20)');
         }
+        if (args[1] === 'object' && args[3] === 'system.config') return ok(JSON.stringify({common:{activeRepo:'stable'}}));
+        if (args[1] === 'object' && args[3] === 'system.repositories') return ok(JSON.stringify({native:{repositories:{stable:{json:{'js-controller':{version:'8.0.0'},web:{version:'9.7.0'}}}}}}));
         if (args[1] === 'object') return ok('{"native":{"auth":true}}');
         return ok('');
     }
@@ -250,7 +253,24 @@ function New-Object {
 
     const oldHost = execute([], { IOB_DIAG_FIXTURE_HOST_OLD: '1' });
     assert.equal(oldHost.status, 0, oldHost.stderr);
-    assert.match(oldHost.stdout, /7\.0\.0 is still running/);
+    assert.match(oldHost.stdout, /WARNING: Installed package 8\.0\.0-beta\.7; host-reported version 7\.0\.0/);
+    assert.doesNotMatch(oldHost.stdout, /Restart ioBroker/);
+    for (const options of [[],['--summary'],['--summary','--de']]) {
+        const baseHost = execute(options, {IOB_DIAG_FIXTURE_HOST_BASE:'1'});
+        assert.equal(baseHost.status,0,baseHost.stderr);
+        assert.doesNotMatch(baseHost.stdout,/is still running|Restart ioBroker|ioBroker neu starten/);
+        if (options.includes('--de')) {
+            assert.match(baseHost.stdout,/8\.0\.0 \(Host-Angabe\)/);
+            assert.match(baseHost.stdout,/1 erkannt; Prüfung unvollständig/);
+            assert.match(baseHost.stdout,/js-controller\s*: Vorabversion/);
+        } else {
+            assert.match(baseHost.stdout,/js-controller running\s*: 8\.0\.0 \(host report\)/);
+            assert.match(baseHost.stdout,/same base version/);
+            assert.match(baseHost.stdout,/Pending updates \(cache\)\s*: 1 detected; assessment incomplete/);
+            assert.match(baseHost.stdout,/js-controller\s*: prerelease version/);
+            if (!options.length) assert.match(baseHost.stdout,/web\s*: 9\.1\.4 -> 9\.7\.0/);
+        }
+    }
     const missingHost = execute([], { IOB_DIAG_FIXTURE_HOST_MISSING: '1' });
     assert.equal(missingHost.status, 0, missingHost.stderr);
     assert.match(missingHost.stdout, /js-controller running\s*: unknown/);

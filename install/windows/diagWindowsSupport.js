@@ -115,23 +115,41 @@ function portableTable(value) {
 function cachedUpdates(repositories, active, installed) {
     const sources = {};
     const names = Array.isArray(active) ? active : typeof active === 'string' ? [active] : [];
-    let complete = names.length > 0 && Object.keys(installed).length > 0;
+    const issues = [];
+    const unavailableRepositories = [];
+    const unassessed = [];
+    if (!names.length) issues.push('no-active-repository');
+    if (!Object.keys(installed).length) issues.push('installed-packages-unavailable');
     for (const name of names) {
         const cached = repositories?.[name]?.json;
-        if (!cached || typeof cached !== 'object') { complete = false; continue; }
+        if (!cached || typeof cached !== 'object') { unavailableRepositories.push(name); continue; }
         Object.assign(sources, cached);
     }
     const updates = [];
     for (const [name, version] of Object.entries(installed)) {
         const target = sources[name]?.version;
-        if (!target) { complete = false; continue; }
+        const prerelease = value => /^\d+\.\d+\.\d+-/.test(value);
+        if (prerelease(version) || prerelease(target)) {
+            unassessed.push({ name, reason: 'prerelease' });
+            continue;
+        }
+        if (!target) { unassessed.push({ name, reason: 'missing-repository-version' }); continue; }
         const parse = value => /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/.exec(value)?.slice(1).map(Number);
         const current = parse(version), available = parse(target);
-        if (!current || !available) { complete = false; continue; }
+        if (!current || !available) { unassessed.push({ name, reason: 'unsupported-version' }); continue; }
         const difference = available.map((part, index) => part - current[index]).find(part => part !== 0) || 0;
         if (difference > 0) updates.push({ name, installed: version, available: target });
     }
-    return { updates, complete, active: names };
+    return { updates, complete: !issues.length && !unavailableRepositories.length && !unassessed.length,
+        active: names, unassessed, unavailableRepositories, issues };
+}
+
+function compareControllerVersions(installed, reported) {
+    const core = version => /^(\d+\.\d+\.\d+)(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i.exec(version || '')?.[1];
+    const installedCore = core(installed), reportedCore = core(reported);
+    if (!installedCore || !reportedCore) return 'unknown';
+    if (installed === reported) return 'equal';
+    return installedCore === reportedCore ? 'build-unknown' : 'different';
 }
 
 function controllerStatus(result) {
@@ -178,4 +196,4 @@ $readable = @($logs | Where-Object Available).Count
 }`;
 }
 
-module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus };
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions };

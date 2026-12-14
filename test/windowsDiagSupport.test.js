@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { controllerStatus } = require('../install/windows/diagWindowsSupport');
+const { compareControllerVersions } = require('../install/windows/diagWindowsSupport');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('../install/windows/diagWindowsSupport');
 
 function processInfo(id, parent, command, extra = {}) {
@@ -95,9 +96,34 @@ test('cached update assessment needs no refresh and leaves missing/prerelease ve
     const repositories = {stable:{json:{web:{version:'7.10.0'},admin:{version:'8.0.0'}}}};
     assert.deepEqual(cachedUpdates(repositories, 'stable', {web:'7.9.9',admin:'9.0.0'}), {
         updates:[{name:'web',installed:'7.9.9',available:'7.10.0'}],complete:true,active:['stable'],
+        unassessed:[],unavailableRepositories:[],issues:[],
     });
     assert.equal(cachedUpdates(repositories, 'missing', {web:'7.0.0'}).complete, false);
     assert.equal(cachedUpdates(repositories, 'stable', {web:'8.0.0-beta.1'}).complete, false);
+});
+
+test('partial cache assessment retains known updates and identifies unassessed packages and repositories', () => {
+    const result = cachedUpdates({stable:{json:{web:{version:'9.7.0'},broken:{version:'latest'}}}}, ['stable','missing'], {
+        web:'9.1.4','js-controller':'8.0.0-beta.1-20261129-410230535',shelly:'12.2.0-alpha.9',private:'1.0.0',broken:'1.0.0',
+    });
+    assert.equal(result.complete,false);
+    assert.deepEqual(result.updates,[{name:'web',installed:'9.1.4',available:'9.7.0'}]);
+    assert.deepEqual(result.unassessed,[{name:'js-controller',reason:'prerelease'},{name:'shelly',reason:'prerelease'},
+        {name:'private',reason:'missing-repository-version'},{name:'broken',reason:'unsupported-version'}]);
+    assert.deepEqual(result.unavailableRepositories,['missing']);
+    assert.deepEqual(cachedUpdates({},null,{}).issues,['no-active-repository','installed-packages-unavailable']);
+    assert.deepEqual(cachedUpdates({stable:{json:{web:{version:'10.0.0-beta.1'}}}},'stable',{web:'9.0.0'}).unassessed,[{name:'web',reason:'prerelease'}]);
+});
+
+test('host base versions cannot establish the running prerelease/build identity', () => {
+    assert.equal(compareControllerVersions('8.0.0-beta.1-20261129-410230535','8.0.0'),'build-unknown');
+    assert.equal(compareControllerVersions('8.0.0','8.0.0-beta.1'),'build-unknown');
+    assert.equal(compareControllerVersions('8.0.0-alpha.1','8.0.0-beta.1'),'build-unknown');
+    assert.equal(compareControllerVersions('8.0.0+build.1','8.0.0+build.2'),'build-unknown');
+    assert.equal(compareControllerVersions('8.0.0-beta.1','8.0.0-beta.1'),'equal');
+    assert.equal(compareControllerVersions('7.2.5','7.2.5'),'equal');
+    assert.equal(compareControllerVersions('8.0.0-beta.1','7.2.5'),'different');
+    assert.equal(compareControllerVersions('8.0.0',null),'unknown');
 });
 
 test('partial output from a timed-out or killed status query cannot prove controller state', () => {

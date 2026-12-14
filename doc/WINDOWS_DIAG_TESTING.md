@@ -12,8 +12,12 @@ Die vollständige Ausgabe bleibt unabhängig von der Größe des Scrollback-Puff
 
 Die Diagnose fragt Windows Update ab; dafür kann eine Internetverbindung erforderlich sein.
 ioBroker-Updates werden ausschließlich anhand der gespeicherten Repository-Caches bewertet. Die
-Diagnose aktualisiert diese Caches nicht und schreibt keine Admin-Update-States. Fehlende Cache-Daten
-und Vorabversionen können zu einem unbekannten Update-Status führen.
+Diagnose aktualisiert diese Caches nicht und schreibt keine Admin-Update-States. Bei fehlenden
+Cache-Daten, Vorabversionen oder nicht unterstützten Versionsformaten wird die Prüfung als
+unvollständig gekennzeichnet. Bereits erkannte Updates bleiben sichtbar, beispielsweise als
+`7 erkannt; Prüfung unvollständig`. Nicht bewertete Pakete und die jeweiligen Gründe sowie fehlende
+Repository-Caches werden separat aufgeführt. Ohne erkannte Updates bleibt bei unvollständiger
+Prüfung die Gesamtzahl unbekannt; es wird nicht behauptet, dass keine Updates verfügbar sind.
 
 ## Quellcode und Sicherheit prüfen
 
@@ -118,8 +122,13 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.2` (zweite zusätzliche
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.3` (dritte zusätzliche
 Revision an diesem Tag). Bitte diese Angabe bei Rückmeldungen mit angeben.
+
+Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
+Bei gleicher Basisversion, aber abweichenden Vorab-/Buildangaben lässt sich der genaue laufende Build
+nicht sicher bestimmen. Die Diagnose fordert deshalb allein aufgrund dieser Abweichung keinen
+Neustart an. Unterschiedliche Basisversionen werden weiterhin als prüfenswerte Abweichung angezeigt.
 
 Die Controller-Statusabfrage darf bis zu 30 Sekunden dauern. Bei einem Timeout oder einer anderen
 fehlgeschlagenen Abfrage bleibt der Controllerstatus unbekannt; die Diagnose zeigt den Grund und

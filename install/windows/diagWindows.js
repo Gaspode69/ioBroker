@@ -10,9 +10,9 @@ const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
-const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus } = require('./diagWindowsSupport');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-14.2';
+const VERSION = '2026-12-14.3';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
@@ -748,16 +748,19 @@ async function main() {
     // Only the matching live host can supply the running controller's version.
     const runningControllerVersion = queryLiveIob && hostsResult.ok ? localControllerVersion(hostsResult.stdout) : null;
     const controllerStopped = status === 'stopped';
-    const runningControllerLabel = runningControllerVersion || (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
+    const runningControllerLabel = runningControllerVersion ? `${runningControllerVersion} (${l('host report', 'Host-Angabe')})`
+        : (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
 
     progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
-    const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [] };
+    const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [], unassessed: [], unavailableRepositories: [], issues: ['controller-status-unavailable'] };
     const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : skippedLiveQuery;
     const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : skippedLiveQuery;
     const pendingIobUpdates = adapterUpdates.complete
         ? adapterUpdates.updates.length
-        : l('unknown', 'unbekannt');
+        : adapterUpdates.updates.length
+            ? l(`${adapterUpdates.updates.length} detected; assessment incomplete`, `${adapterUpdates.updates.length} erkannt; Prüfung unvollständig`)
+            : l('unknown; assessment incomplete', 'unbekannt; Prüfung unvollständig');
     const activeRepository = adapterUpdates.active.join(', ') || null;
     const adminObjectResult = queryLiveIob ? iob(['object', 'get', 'system.adapter.admin.0'], 10000) : skippedLiveQuery;
     let adminAuth = null;
@@ -860,6 +863,36 @@ async function main() {
     const diagnosticWarnings = collectWarnings();
     finishProgress();
 
+    function printControllerVersionComparison() {
+        const comparison = compareControllerVersions(controllerVersion, runningControllerVersion);
+        if (comparison === 'build-unknown') console.log(l(
+            'The host reports the same base version; prerelease/build details of the running controller are not verified. This does not establish a need to restart.',
+            'Der Host meldet dieselbe Basisversion; Vorab-/Builddetails des laufenden Controllers sind nicht bestätigt. Daraus ergibt sich kein belegter Neustartbedarf.',
+        ));
+        if (comparison === 'different') console.log(l(
+            `WARNING: Installed package ${controllerVersion}; host-reported version ${runningControllerVersion}. Check which controller version is running.`,
+            `WARNUNG: Installiertes Paket ${controllerVersion}; Host-Angabe ${runningControllerVersion}. Laufende Controller-Version prüfen.`,
+        ));
+    }
+
+    function printCachedUpdateStatus() {
+        line(l('Pending updates (cache)', 'Offene Updates (Cache)'), pendingIobUpdates);
+        const reasons = {
+            'prerelease': l('prerelease version', 'Vorabversion'),
+            'missing-repository-version': l('version missing from cache', 'Version fehlt im Cache'),
+            'unsupported-version': l('unsupported version format', 'nicht unterstütztes Versionsformat'),
+            'no-active-repository': l('active repository unavailable', 'aktives Repository nicht ermittelbar'),
+            'installed-packages-unavailable': l('installed packages unavailable', 'installierte Pakete nicht ermittelbar'),
+            'controller-status-unavailable': l('controller status unavailable; cache not queried', 'Controllerstatus nicht verfügbar; Cache nicht abgefragt'),
+        };
+        if (adapterUpdates.unavailableRepositories.length) line(l('Unavailable repo caches', 'Nicht verfügbare Repo-Caches'), adapterUpdates.unavailableRepositories.join(', '));
+        for (const issue of adapterUpdates.issues) line(l('Assessment incomplete', 'Prüfung unvollständig'), reasons[issue]);
+        if (adapterUpdates.unassessed.length) {
+            line(l('Unassessed packages', 'Nicht bewertete Pakete'), adapterUpdates.unassessed.length);
+            for (const item of adapterUpdates.unassessed) line(`  ${item.name}`, reasons[item.reason]);
+        }
+    }
+
     function printEventStatus() {
         const status = !windowsEvents?.Available ? l('unavailable', 'nicht verfügbar') :
             windowsEvents.Complete ? l('complete sample', 'vollständige Stichprobe') : l('partial sample', 'Teilstichprobe');
@@ -914,12 +947,13 @@ async function main() {
         line(l('npm dependency problems', 'npm-Abhängigkeitsprobleme'), npmTreeProblems == null ? l('unavailable', 'nicht verfügbar') : npmTreeProblems.length);
         line(l('js-controller installed', 'js-controller installiert'), controllerVersion || l('not found', 'nicht gefunden'));
         line(l('js-controller running', 'js-controller aktiv'), runningControllerLabel);
+        printControllerVersionComparison();
         line(l('Controller status query', 'Controller-Statusabfrage'), statusDescription);
         line(l('ioBroker service', 'ioBroker-Dienst'), service.details
             ? `${localizedServiceValue(service.details.State)}, ${localizedServiceValue(service.details.StartMode)}`
             : l('not found', 'nicht gefunden'));
         line(l('Active instances', 'Aktive Instanzen'), activeInstances);
-        line(l('Pending updates (cache)', 'Offene Updates (Cache)'), pendingIobUpdates);
+        printCachedUpdateStatus();
         line(l('Regular Windows updates', 'Reguläre Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Regular.Count : l('unavailable', 'nicht verfügbar'));
         line(l('Optional Windows updates', 'Optionale Windows-Updates'), windowsUpdates?.Available ? windowsUpdates.Optional.Count : l('unavailable', 'nicht verfügbar'));
         line(l('Windows reboot pending', 'Windows-Neustart ausstehend'), localizedBoolean(rebootReasons.length > 0));
@@ -1122,11 +1156,7 @@ async function main() {
     console.log(mask(hostsResult.stdout || hostsResult.stderr || 'not available'));
     line('js-controller installed', controllerVersion || 'not found');
     line(l('js-controller running', 'js-controller aktiv'), runningControllerLabel);
-    if (controllerVersion && runningControllerVersion && controllerVersion !== runningControllerVersion) {
-        console.log(german
-            ? `WARNUNG: Installiert ist js-controller ${controllerVersion}, aktiv läuft noch ${runningControllerVersion}. ioBroker neu starten.`
-            : `WARNING: js-controller ${controllerVersion} is installed, but ${runningControllerVersion} is still running. Restart ioBroker.`);
-    }
+    printControllerVersionComparison();
     line(l('Admin login enforced', 'Admin-Anmeldung erzwungen'), adminAuth == null ? l('unknown', 'unbekannt') : localizedBoolean(adminAuth));
     console.log('\nInstances:');
     console.log(mask(instanceResult.stdout || instanceResult.stderr || 'not available'));
@@ -1136,7 +1166,7 @@ async function main() {
     console.log(mask(portableTable(installedAdaptersResult.stdout || installedAdaptersResult.stderr || 'not available')));
     console.log('\nAdapter versions and update status:');
     console.log(l('Stored repository cache only; no repository refresh or state changes. Prerelease versions are left unassessed.', 'Nur gespeicherter Repository-Cache; keine Aktualisierung oder State-Änderung. Vorabversionen werden nicht bewertet.'));
-    line(l('Pending updates (cache)', 'Offene Updates (Cache)'), pendingIobUpdates);
+    printCachedUpdateStatus();
     for (const update of adapterUpdates.updates) line(update.name, `${update.installed} -> ${update.available}`);
 
     heading(text.data);
