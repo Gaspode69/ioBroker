@@ -10,9 +10,9 @@ const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
-const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('./diagWindowsSupport');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-13';
+const VERSION = '2026-12-14';
 const TIMEOUT = 15000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
 const args = rawArgs.filter(arg => arg !== '--allow-root');
@@ -431,23 +431,7 @@ function getTopProcesses() {
 }
 
 function getWindowsEvents() {
-    const script = [
-        '$since = (Get-Date).AddDays(-7)',
-        '$events = @()',
-        "foreach ($log in @('System', 'Application')) {",
-        '  try { $events += @(Get-WinEvent -FilterHashtable @{LogName=$log; Level=1,2; StartTime=$since} -MaxEvents 200 -ErrorAction Stop) } catch {}',
-        '}',
-        '[pscustomobject]@{',
-        '  Sampled = $events.Count',
-        '  Critical = @($events | Where-Object Level -eq 1).Count',
-        '  Errors = @($events | Where-Object Level -eq 2).Count',
-        '  ServiceControlErrors = @($events | Where-Object ProviderName -eq "Service Control Manager").Count',
-        '  Groups = @($events | Group-Object LogName,ProviderName,Id,LevelDisplayName | Sort-Object Count -Descending | Select-Object -First 10 Count,' +
-        "@{n='Latest';e={($_.Group | Sort-Object TimeCreated -Descending | Select-Object -First 1).TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')}}," +
-        "@{n='LogName';e={$_.Group[0].LogName}},@{n='ProviderName';e={$_.Group[0].ProviderName}},@{n='Id';e={$_.Group[0].Id}},@{n='Level';e={$_.Group[0].LevelDisplayName}})",
-        '}',
-    ].join('\n');
-    return powershellJson(script, null, 20000);
+    return powershellJson(windowsEventScript(), null, 20000);
 }
 
 function getStoppedAutomaticServices() {
@@ -869,6 +853,17 @@ async function main() {
     const diagnosticWarnings = collectWarnings();
     finishProgress();
 
+    function printEventStatus() {
+        const status = !windowsEvents?.Available ? l('unavailable', 'nicht verfügbar') :
+            windowsEvents.Complete ? l('complete sample', 'vollständige Stichprobe') : l('partial sample', 'Teilstichprobe');
+        line(l('Event log queries', 'Ereignisabfragen'), status);
+        for (const log of asArray(windowsEvents?.Logs)) {
+            line(`  ${log.Name}`, log.Available
+                ? `${log.Count} ${l('matching events', 'passende Ereignisse')}`
+                : `${l('unavailable', 'nicht verfügbar')} (${log.ErrorCategory || l('unknown error', 'unbekannter Fehler')})`);
+        }
+    }
+
     function printLogAssessment() {
         line(l('Log period (local)', 'Logzeitraum (lokal)'), logAnalysis.firstTime ? `${logAnalysis.firstTime} - ${logAnalysis.lastTime}` : l('unknown', 'unbekannt'));
         line(l('Duplicate log entries', 'Doppelte Logeinträge'), logAnalysis.duplicates);
@@ -928,8 +923,9 @@ async function main() {
         printLogAssessment();
         for (const [instance, count] of logAnalysis.loopsByInstance) line(`  ${instance}`, count);
         line(l('Logs containing NUL bytes', 'Logs mit NUL-Bytes'), logAnalysis.nulFiles);
-        line(l('Critical/error events', 'Kritische/Fehler-Ereignisse'), windowsEvents
-            ? `${windowsEvents.Critical} / ${windowsEvents.Errors} (${l('sample', 'Stichprobe')})`
+        printEventStatus();
+        line(l('Critical/error events', 'Kritische/Fehler-Ereignisse'), windowsEvents?.Available
+            ? `${windowsEvents.Critical} / ${windowsEvents.Errors} (${windowsEvents.Complete ? l('sample', 'Stichprobe') : l('partial sample', 'Teilstichprobe')})`
             : l('unavailable', 'nicht verfügbar'));
         line(l('Stopped automatic/trigger services', 'Gestoppte Automatik-/Triggerdienste'), stoppedAutomaticServices.length);
         line(l('Physical disks', 'Physische Datenträger'), physicalDisks.length
@@ -1006,7 +1002,8 @@ async function main() {
     }
 
     heading(text.windowsHealth);
-    if (windowsEvents) {
+    printEventStatus();
+    if (windowsEvents?.Available) {
         line(l('Events sampled', 'Untersuchte Ereignisse'), windowsEvents.Sampled);
         line(l('Critical', 'Kritisch'), windowsEvents.Critical);
         line(l('Errors', 'Fehler'), windowsEvents.Errors);

@@ -134,4 +134,39 @@ function cachedUpdates(repositories, active, installed) {
     return { updates, complete, active: names };
 }
 
-module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates };
+function windowsEventScript() {
+    return `
+$since = (Get-Date).AddDays(-7)
+$events = @()
+$logs = @()
+foreach ($log in @('System', 'Application')) {
+    try {
+        $found = @(Get-WinEvent -FilterHashtable @{LogName=$log; Level=1,2; StartTime=$since} -MaxEvents 200 -ErrorAction Stop)
+        $events += $found
+        $logs += [pscustomobject]@{Name=$log; Available=$true; Count=$found.Count; ErrorCategory=$null}
+    } catch {
+        # Get-WinEvent reports an empty result as an error. Use its stable error
+        # identifier, never a localized exception message, to distinguish this.
+        if (($_.FullyQualifiedErrorId -split ',')[0] -eq 'NoMatchingEventsFound') {
+            $logs += [pscustomobject]@{Name=$log; Available=$true; Count=0; ErrorCategory=$null}
+        } else {
+            $logs += [pscustomobject]@{Name=$log; Available=$false; Count=$null; ErrorCategory=$_.CategoryInfo.Category.ToString()}
+        }
+    }
+}
+$readable = @($logs | Where-Object Available).Count
+[pscustomobject]@{
+    Available = $readable -gt 0
+    Complete = $readable -eq 2
+    Logs = $logs
+    Sampled = $(if ($readable) {$events.Count} else {$null})
+    Critical = $(if ($readable) {@($events | Where-Object Level -eq 1).Count} else {$null})
+    Errors = $(if ($readable) {@($events | Where-Object Level -eq 2).Count} else {$null})
+    ServiceControlErrors = $(if ($readable) {@($events | Where-Object ProviderName -eq 'Service Control Manager').Count} else {$null})
+    Groups = @($events | Group-Object LogName,ProviderName,Id,LevelDisplayName | Sort-Object Count -Descending | Select-Object -First 10 Count,
+        @{n='Latest';e={($_.Group | Sort-Object TimeCreated -Descending | Select-Object -First 1).TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')}},
+        @{n='LogName';e={$_.Group[0].LogName}},@{n='ProviderName';e={$_.Group[0].ProviderName}},@{n='Id';e={$_.Group[0].Id}},@{n='Level';e={$_.Group[0].LevelDisplayName}})
+}`;
+}
+
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript };

@@ -117,6 +117,16 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 
 ## Ergebnisse und Datenschutz
 
+Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14`. Bitte diese Angabe
+bei Rückmeldungen mit angeben.
+
+Windows-Ereignisabfragen zeigen für `System` und `Application` getrennt, ob die Abfrage erfolgreich
+war. Null Treffer sind ein gültiges Ergebnis; Zugriffsfehler werden als `unavailable` mit einer
+Fehlerkategorie angezeigt. Wenn nur ein Protokoll lesbar ist, werden die Zähler ausdrücklich als
+Teilstichprobe ausgewiesen. Abgefragt werden höchstens 200 kritische/Fehler-Ereignisse je Protokoll
+aus den letzten sieben Tagen.
+
 Am Ende zeigt die Diagnose den Pfad des gespeicherten Berichts an. IP-, IPv6- und MAC-Adressen werden
 standardmäßig maskiert. Der Bericht kann trotzdem Benutzernamen, Hostnamen, Installationspfade,
 Prozessnamen, Adapterkonfigurationen und Inhalte aus ioBroker-Logs enthalten. Er muss deshalb vor

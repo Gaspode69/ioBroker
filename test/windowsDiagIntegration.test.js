@@ -50,6 +50,17 @@ require('node:child_process').spawnSync = (command, args, options) => {
     if (/powershell\\.exe$/i.test(command)) {
         const script = args.includes('-EncodedCommand') ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : args.at(-1);
         if (script.includes('Get-Command')) return ok(path.join(process.cwd(), 'tools', /npx/.test(script) ? 'npx.cmd' : 'npm.cmd'));
+        if (script.includes('Get-WinEvent')) {
+            const mode = process.env.IOB_DIAG_FIXTURE_EVENTS;
+            if (mode === 'timeout') return {status:null,error:new Error('timeout'),stdout:'',stderr:''};
+            const system = mode !== 'failed';
+            const application = !['failed','partial'].includes(mode);
+            return ok(JSON.stringify({Available:system || application, Complete:system && application,
+                Logs:[{Name:'System',Available:system,Count:system ? 0 : null,ErrorCategory:system ? null : 'PermissionDenied'},
+                      {Name:'Application',Available:application,Count:application ? 0 : null,ErrorCategory:application ? null : 'PermissionDenied'}],
+                Sampled:system || application ? 0 : null,Critical:system || application ? 0 : null,
+                Errors:system || application ? 0 : null,ServiceControlErrors:system || application ? 0 : null,Groups:[]}));
+        }
         if (script.includes('Get-Service -ErrorAction')) return ok(JSON.stringify({Name:'ioBroker',State:'Running',StartMode:'Automatic'}));
         if (script.includes('Win32_Service')) return ok(JSON.stringify({ProcessId:3548,PathName:path.join(process.cwd(),'daemon/iobroker.exe')}));
         if (script.includes('Win32_Process')) return ok(JSON.stringify([
@@ -175,6 +186,19 @@ function New-Object {
     assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
     assert.match(summary.stdout, /Regular Windows updates\s*: 1/);
     assert.match(summary.stdout, /Optional Windows updates\s*: 2/);
+    assert.match(summary.stdout, /Event log queries\s*: complete sample/);
+    for (const options of [[], ['--summary']]) {
+        const partial = execute(options, {IOB_DIAG_FIXTURE_EVENTS:'partial'});
+        assert.equal(partial.status, 0, partial.stderr);
+        assert.match(partial.stdout, /Event log queries\s*: partial sample/);
+        assert.match(partial.stdout, /Application\s*: unavailable \(PermissionDenied\)/);
+        for (const mode of ['failed','timeout']) {
+            const failed = execute(options, {IOB_DIAG_FIXTURE_EVENTS:mode});
+            assert.equal(failed.status, 0, failed.stderr);
+            assert.match(failed.stdout, /Event log queries\s*: unavailable/);
+            assert.doesNotMatch(failed.stdout, /Events sampled\s*: 0|Critical\/error events\s*: 0/);
+        }
+    }
 
     const optionalOnly = execute(['--summary'], { IOB_DIAG_FIXTURE_WINDOWS_UPDATES: 'optional-only' });
     assert.equal(optionalOnly.status, 0, optionalOnly.stderr);
