@@ -118,8 +118,14 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14`. Bitte diese Angabe
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.1` (erste zusätzliche
+Revision an diesem Tag). Bitte diese Angabe
 bei Rückmeldungen mit angeben.
+
+Die Controller-Statusabfrage darf bis zu 30 Sekunden dauern. Bei einem Timeout oder einer anderen
+fehlgeschlagenen Abfrage bleibt der Controllerstatus unbekannt; die Diagnose zeigt den Grund und
+überspringt davon abhängige Live-Abfragen. Das ist keine Aussage darüber, ob der Windows-Dienst
+gestoppt ist. Dessen Status wird unabhängig angezeigt.
 
 Windows-Ereignisabfragen zeigen für `System` und `Application` getrennt, ob die Abfrage erfolgreich
 war. Null Treffer sind ein gültiges Ergebnis; Zugriffsfehler werden als `unavailable` mit einer

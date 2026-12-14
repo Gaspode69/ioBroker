@@ -134,6 +134,15 @@ function cachedUpdates(repositories, active, installed) {
     return { updates, complete, active: names };
 }
 
+function controllerStatus(result) {
+    // A killed/failed invocation may have printed a partial result. Do not treat
+    // that as proof that the controller is stopped (or available for queries).
+    if (result.timedOut || result.errorCode || result.signal) return 'unknown';
+    if (result.ok && /\bis running\b/i.test(result.stdout)) return 'running';
+    if (/\bnot running\b/i.test(result.stdout)) return 'stopped';
+    return 'unknown';
+}
+
 function windowsEventScript() {
     return `
 $since = (Get-Date).AddDays(-7)
@@ -169,4 +178,4 @@ $readable = @($logs | Where-Object Available).Count
 }`;
 }
 
-module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript };
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus };

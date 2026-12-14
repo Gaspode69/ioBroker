@@ -10,10 +10,11 @@ const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
-const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript } = require('./diagWindowsSupport');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-14';
+const VERSION = '2026-12-14.1';
 const TIMEOUT = 15000;
+const STATUS_TIMEOUT = 30000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
 const args = rawArgs.filter(arg => arg !== '--allow-root');
 const german = args.includes('--de');
@@ -111,10 +112,13 @@ function run(command, commandArgs, options = {}) {
         windowsHide: true,
         maxBuffer: options.maxBuffer || 10 * 1024 * 1024,
     });
-    if (result.error || result.status !== 0) {
-        return { ok: false, stdout: (result.stdout || '').trim(), stderr: (result.stderr || '').trim() };
-    }
-    return { ok: true, stdout: (result.stdout || '').trim(), stderr: (result.stderr || '').trim() };
+    return {
+        ok: !result.error && result.status === 0,
+        stdout: (result.stdout || '').trim(), stderr: (result.stderr || '').trim(),
+        timedOut: result.error?.code === 'ETIMEDOUT',
+        errorCode: result.error ? (result.error.code || 'PROCESS_ERROR') : null,
+        exitCode: result.status, signal: result.signal || null,
+    };
 }
 
 function powershell(script, timeout) {
@@ -697,13 +701,27 @@ async function main() {
     const controllerVersion = packageVersion('iobroker.js-controller');
 
     progress(2, l('Checking the ioBroker service and controller', 'ioBroker-Dienst und Controller werden geprüft'));
-    const statusResult = fs.existsSync(controllerCli) ? iob(['status'], 10000) : { ok: false, stdout: '', stderr: 'js-controller CLI not found' };
-    const queryLiveIob = statusResult.ok && /\bis running\b/i.test(statusResult.stdout);
-    const notRunningResult = { ok: false, stdout: '', stderr: 'ioBroker service is not running' };
+    const statusResult = fs.existsSync(controllerCli) ? iob(['status'], STATUS_TIMEOUT) : { ok: false, stdout: '', stderr: 'js-controller CLI not found' };
+    const status = controllerStatus(statusResult);
+    const queryLiveIob = status === 'running';
+    const statusDescription = status === 'running' ? l('running', 'läuft') : status === 'stopped' ? l('not running', 'nicht gestartet') :
+        statusResult.timedOut ? l(
+            `Status query exceeded its ${STATUS_TIMEOUT / 1000}-second time limit; controller status is unknown.`,
+            `Statusabfrage hat das Zeitlimit von ${STATUS_TIMEOUT / 1000} Sekunden überschritten; Controllerstatus unbekannt.`,
+        ) : statusResult.errorCode ? l(
+            `Status query failed (${statusResult.errorCode}); controller status is unknown.`,
+            `Statusabfrage fehlgeschlagen (${statusResult.errorCode}); Controllerstatus unbekannt.`,
+        ) : !statusResult.ok && statusResult.exitCode != null ? l(
+            `Status query failed (exit code ${statusResult.exitCode}); controller status is unknown.`,
+            `Statusabfrage fehlgeschlagen (Exitcode ${statusResult.exitCode}); Controllerstatus unbekannt.`,
+        ) : l('Status query returned no usable result; controller status is unknown.', 'Statusabfrage ohne verwertbares Ergebnis; Controllerstatus unbekannt.');
+    const skippedLiveQuery = { ok: false, stdout: '', stderr: status === 'stopped'
+        ? l('Live ioBroker query skipped: controller reports it is not running.', 'Live-ioBroker-Abfrage übersprungen: Controller meldet sich als nicht gestartet.')
+        : l('Live ioBroker query skipped: controller status could not be determined.', 'Live-ioBroker-Abfrage übersprungen: Controllerstatus konnte nicht ermittelt werden.') };
 
     progress(3, l('Reading ioBroker hosts and instances', 'ioBroker-Hosts und -Instanzen werden gelesen'));
-    const instanceResult = queryLiveIob ? iob(['list', 'instances']) : notRunningResult;
-    const hostsResult = queryLiveIob ? iob(['list', 'hosts']) : notRunningResult;
+    const instanceResult = queryLiveIob ? iob(['list', 'instances']) : skippedLiveQuery;
+    const hostsResult = queryLiveIob ? iob(['list', 'hosts']) : skippedLiveQuery;
 
     progress(4, l('Analysing ioBroker log files', 'ioBroker-Logdateien werden analysiert'));
     const logFiles = getLogFiles();
@@ -741,27 +759,27 @@ async function main() {
     // Startup logs may omit prerelease suffixes and may belong to earlier runs.
     // Only the matching live host can supply the running controller's version.
     const runningControllerVersion = queryLiveIob && hostsResult.ok ? localControllerVersion(hostsResult.stdout) : null;
-    const controllerStopped = !queryLiveIob && (service.details?.State === 'Stopped' || /\bnot running\b/i.test(statusResult.stdout));
+    const controllerStopped = status === 'stopped';
     const runningControllerLabel = runningControllerVersion || (controllerStopped ? l('not running', 'nicht gestartet') : l('unknown', 'unbekannt'));
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
 
     progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
     const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [] };
-    const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : notRunningResult;
-    const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : notRunningResult;
+    const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : skippedLiveQuery;
+    const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : skippedLiveQuery;
     const pendingIobUpdates = adapterUpdates.complete
         ? adapterUpdates.updates.length
         : l('unknown', 'unbekannt');
     const activeRepository = adapterUpdates.active.join(', ') || null;
-    const adminObjectResult = queryLiveIob ? iob(['object', 'get', 'system.adapter.admin.0'], 10000) : notRunningResult;
+    const adminObjectResult = queryLiveIob ? iob(['object', 'get', 'system.adapter.admin.0'], 10000) : skippedLiveQuery;
     let adminAuth = null;
     try {
         adminAuth = JSON.parse(adminObjectResult.stdout).native?.auth;
     } catch {
         // Older controllers or unavailable object DB: keep the value unknown.
     }
-    const objectsResult = queryLiveIob ? iob(['list', 'objects'], 30000) : notRunningResult;
-    const statesResult = queryLiveIob ? iob(['list', 'states'], 30000) : notRunningResult;
+    const objectsResult = queryLiveIob ? iob(['list', 'objects'], 30000) : skippedLiveQuery;
+    const statesResult = queryLiveIob ? iob(['list', 'states'], 30000) : skippedLiveQuery;
     const objectCount = objectsResult.ok ? objectsResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
     const stateCount = statesResult.ok ? statesResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
 
@@ -772,6 +790,7 @@ async function main() {
 
     function collectWarnings() {
         const warnings = [];
+        if (status === 'unknown') warnings.push(statusDescription);
         const major = value => /^v?(\d+)/.exec(String(value || ''))?.[1];
         for (const [label, installed, recommended] of [
             ['Node.js', nodeVersion, versions.nodeJsRecommended],
@@ -907,6 +926,7 @@ async function main() {
         line(l('npm dependency problems', 'npm-Abhängigkeitsprobleme'), npmTreeProblems == null ? l('unavailable', 'nicht verfügbar') : npmTreeProblems.length);
         line(l('js-controller installed', 'js-controller installiert'), controllerVersion || l('not found', 'nicht gefunden'));
         line(l('js-controller running', 'js-controller aktiv'), runningControllerLabel);
+        line(l('Controller status query', 'Controller-Statusabfrage'), statusDescription);
         line(l('ioBroker service', 'ioBroker-Dienst'), service.details
             ? `${localizedServiceValue(service.details.State)}, ${localizedServiceValue(service.details.StartMode)}`
             : l('not found', 'nicht gefunden'));
@@ -1108,6 +1128,7 @@ async function main() {
 
     heading(text.iob);
     console.log('Status:');
+    line(l('Controller status query', 'Controller-Statusabfrage'), statusDescription);
     console.log(mask(statusResult.stdout || statusResult.stderr || 'not available'));
     console.log('\nHosts:');
     console.log(mask(hostsResult.stdout || hostsResult.stderr || 'not available'));

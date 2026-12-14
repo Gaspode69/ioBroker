@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { controllerStatus } = require('../install/windows/diagWindowsSupport');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('../install/windows/diagWindowsSupport');
 
 function processInfo(id, parent, command, extra = {}) {
@@ -97,4 +98,14 @@ test('cached update assessment needs no refresh and leaves missing/prerelease ve
     });
     assert.equal(cachedUpdates(repositories, 'missing', {web:'7.0.0'}).complete, false);
     assert.equal(cachedUpdates(repositories, 'stable', {web:'8.0.0-beta.1'}).complete, false);
+});
+
+test('partial output from a timed-out or killed status query cannot prove controller state', () => {
+    for (const stdout of ['ioBroker is running on this host.', 'ioBroker is not running on this host.']) {
+        assert.equal(controllerStatus({ok:false,stdout,timedOut:true,errorCode:'ETIMEDOUT'}),'unknown');
+        assert.equal(controllerStatus({ok:false,stdout,signal:'SIGTERM'}),'unknown');
+    }
+    assert.equal(controllerStatus({ok:true,stdout:'ioBroker is running on this host.'}),'running');
+    assert.equal(controllerStatus({ok:false,exitCode:1,stdout:'ioBroker is not running on this host.'}),'stopped');
+    assert.equal(controllerStatus({ok:true,stdout:''}),'unknown');
 });

@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-14.1 allows 30 seconds for the controller status query, preserves process failure details and reports unknown status instead of incorrectly claiming the Windows service is stopped
 * Windows diagnostics 2026-12-14 distinguishes empty Windows event queries from failed queries and explicitly labels partial results for System/Application logs
 * Windows diagnostics distinguishes the service wrapper from the controller using a live process snapshot, isolates installations and sums each process working set once
 * Windows diagnostics deduplicates overlapping logs, validates controller lifecycle messages and reports timed restart suspicions separately from controller-reported loops, considering known schedules and controller starts

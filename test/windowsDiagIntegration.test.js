@@ -61,7 +61,7 @@ require('node:child_process').spawnSync = (command, args, options) => {
                 Sampled:system || application ? 0 : null,Critical:system || application ? 0 : null,
                 Errors:system || application ? 0 : null,ServiceControlErrors:system || application ? 0 : null,Groups:[]}));
         }
-        if (script.includes('Get-Service -ErrorAction')) return ok(JSON.stringify({Name:'ioBroker',State:'Running',StartMode:'Automatic'}));
+        if (script.includes('Get-Service -ErrorAction')) return ok(JSON.stringify({Name:'ioBroker',State:process.env.IOB_DIAG_FIXTURE_SERVICE_STOPPED ? 'Stopped' : 'Running',StartMode:'Automatic'}));
         if (script.includes('Win32_Service')) return ok(JSON.stringify({ProcessId:3548,PathName:path.join(process.cwd(),'daemon/iobroker.exe')}));
         if (script.includes('Win32_Process')) return ok(JSON.stringify([
             {ProcessId:3548,Name:'iobroker.exe',CommandLine:path.join(process.cwd(),'daemon/iobroker.exe'),WorkingSetSize:28730982},
@@ -114,6 +114,17 @@ function New-Object {
         if (process.env.IOB_DIAG_FIXTURE_STOPPED) {
             if (args[1] !== 'status') throw new Error('Stopped controller must not receive live queries');
             return { status: 1, stdout: 'ioBroker is not running on this host.', stderr: '' };
+        }
+        const statusMode = process.env.IOB_DIAG_FIXTURE_STATUS;
+        if (statusMode && statusMode !== 'slow' && args[1] !== 'status') throw new Error('Unknown controller status must not trigger live queries');
+        if (args[1] === 'status') {
+            if (options.timeout !== 30000) throw new Error('Controller status must have a 30-second budget');
+            if (statusMode === 'timeout') return {status:null,error:Object.assign(new Error('timeout'),{code:'ETIMEDOUT'}),stdout:'',stderr:''};
+            if (statusMode === 'error') return {status:null,error:Object.assign(new Error('missing command'),{code:'ENOENT'}),stdout:'',stderr:''};
+            if (statusMode === 'exit') return {status:1,stdout:'',stderr:'Database connection failed'};
+            if (statusMode === 'empty') return ok('');
+            // A query taking 15 seconds would have exceeded the former budget.
+            if (statusMode === 'slow' && options.timeout < 15000) return {status:null,error:Object.assign(new Error('timeout'),{code:'ETIMEDOUT'}),stdout:'',stderr:''};
         }
         if (args[1] === 'update') throw new Error('Diagnostics must not refresh repositories or update admin states');
         if (args[1] === 'status') return ok('ioBroker is running on this host.');
@@ -247,7 +258,27 @@ function New-Object {
         assert.equal(stopped.status, 0, stopped.stderr);
         assert.match(stopped.stdout, /js-controller running\s*: not running/);
         assert.doesNotMatch(stopped.stdout, /is still running|js-controller running\s*: 8\.0\.0/);
+        for (const mode of ['timeout','error','exit','empty']) {
+            const unknown = execute(options, {IOB_DIAG_FIXTURE_STATUS:mode});
+            assert.equal(unknown.status, 0, unknown.stderr);
+            assert.match(unknown.stdout, /js-controller running\s*: unknown/);
+            assert.doesNotMatch(unknown.stdout, /service is not running|js-controller running\s*: not running/);
+            if (mode === 'timeout') assert.match(unknown.stdout, /Status query exceeded its 30-second time limit/);
+            if (mode === 'error') assert.match(unknown.stdout, /Status query failed \(ENOENT\)/);
+            if (mode === 'exit') assert.match(unknown.stdout, /Status query failed \(exit code 1\)/);
+            if (!options.length) assert.match(unknown.stdout, /query skipped: controller status could not be determined/);
+        }
     }
+
+    const manualUnknown = execute(['--summary'], {IOB_DIAG_FIXTURE_STATUS:'timeout',IOB_DIAG_FIXTURE_SERVICE_STOPPED:'1'});
+    assert.equal(manualUnknown.status, 0, manualUnknown.stderr);
+    assert.match(manualUnknown.stdout, /js-controller running\s*: unknown/);
+    const slow = execute(['--summary'], {IOB_DIAG_FIXTURE_STATUS:'slow'});
+    assert.equal(slow.status, 0, slow.stderr);
+    assert.match(slow.stdout, /js-controller running\s*: 8\.0\.0-beta\.7/);
+    const germanTimeout = execute(['--summary','--de'], {IOB_DIAG_FIXTURE_STATUS:'timeout'});
+    assert.equal(germanTimeout.status, 0, germanTimeout.stderr);
+    assert.match(germanTimeout.stdout, /Statusabfrage hat das Zeitlimit von 30 Sekunden überschritten/);
 
     const fallback = execute(['--summary'], { IOB_DIAG_FIXTURE_REPORT_FAIL: 'local' });
     assert.equal(fallback.status, 0, fallback.stderr);
