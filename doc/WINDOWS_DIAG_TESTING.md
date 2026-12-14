@@ -19,6 +19,13 @@ unvollständig gekennzeichnet. Bereits erkannte Updates bleiben sichtbar, beispi
 Repository-Caches werden separat aufgeführt. Ohne erkannte Updates bleibt bei unvollständiger
 Prüfung die Gesamtzahl unbekannt; es wird nicht behauptet, dass keine Updates verfügbar sind.
 
+Die lesenden Abfragen von `system.config` und `system.repositories` haben jeweils ein Zeitlimit
+von 30 Sekunden. Zeitüberschreitungen, Aufruffehler, Ausgabelimits und ungültige Antworten werden
+von tatsächlich fehlenden Cache-Inhalten unterschieden. Betreffen nicht verfügbare Repository-Daten
+viele Pakete, wird deren Anzahl zusammengefasst, statt für jedes Paket denselben Hinweis auszugeben.
+Andere Gründe wie Vorabversionen bleiben einzeln sichtbar. Rohe Fehlermeldungen aus den
+Datenbankabfragen werden nicht veröffentlicht, da sie sensible Verbindungsdaten enthalten könnten.
+
 ## Quellcode und Sicherheit prüfen
 
 Der ausgeführte Code liegt vollständig offen im Branch
@@ -122,7 +129,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.3` (dritte zusätzliche
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.4` (vierte zusätzliche
 Revision an diesem Tag). Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -161,6 +168,11 @@ Kindprozesse. Jede PID zählt nur einmal. Die Working-Set-Summe enthält gemeins
 und ist deshalb kein exklusiver physischer Speicherverbrauch. Fehlende Leserechte oder ein nicht
 erkennbarer Controller werden als unvollständige Prozesszuordnung angezeigt. Die Daten sind eine
 Momentaufnahme; kurzlebige oder vollständig abgekoppelte Prozesse lassen sich nicht immer zuordnen.
+
+Hilfsprozesse werden mit ihrem Programmnamen und, soweit aus dem Prozessbaum erkennbar, dem
+zugehörigen Adapter oder Controller angezeigt, beispielsweise `conhost.exe [web.0]`. Ohne eine
+solche Zuordnung wird gegebenenfalls die Eltern-PID angegeben. Vollständige Kommandozeilen und
+Programmpfade werden dafür nicht ausgegeben. Jeder Prozess bleibt nur einmal in der Speichersumme.
 
 Die Logauswertung zählt passende Controller-Prozessstartmeldungen und dedupliziert identische,
 datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen innerhalb einer Datei

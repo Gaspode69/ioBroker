@@ -9,6 +9,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { controllerStatus } = require('../install/windows/diagWindowsSupport');
 const { compareControllerVersions } = require('../install/windows/diagWindowsSupport');
+const { parseObjectQuery } = require('../install/windows/diagWindowsSupport');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('../install/windows/diagWindowsSupport');
 
 function processInfo(id, parent, command, extra = {}) {
@@ -48,6 +49,42 @@ test('recognizes manual starts, Unicode roots and incomplete process access', ()
     assert.deepEqual(result.processes.map(p => p.Id), [20,30]);
     assert.equal(result.complete, false);
     assert.equal(selectIobProcesses([], null, root, 999).complete, false);
+});
+
+test('helper names and adapter ancestry survive nested processes without exposing command lines', () => {
+    const result = selectIobProcesses([
+        processInfo(20,1,'node C:/ioBroker/controller.js'),
+        processInfo(30,20,'node C:/ioBroker/node_modules/iobroker.web/main.js --instance 0'),
+        processInfo(40,30,'helper.exe --password=secret',{Name:'helper.exe'}),
+        processInfo(50,40,'C:/Windows/system32/conhost.exe secret',{Name:'C:/Windows/system32/conhost.exe'}),
+    ],null,'C:/ioBroker',999);
+    const helper = result.processes.find(p => p.Id === 50);
+    assert.equal(helper.Owner,'web.0');
+    assert.equal(helper.ParentId,40);
+    assert.equal(helper.ProcessName,'conhost.exe');
+    assert.equal(result.processes.reduce((sum,p) => sum + p.WorkingSet64,0),4096);
+    assert.ok(!JSON.stringify(result).includes('secret'));
+});
+
+test('object query results preserve failure categories without leaking raw output', () => {
+    const cases = [
+        [{ok:false,timedOut:true,errorCode:'ETIMEDOUT'},'timeout'],
+        [{ok:false,errorCode:'ENOBUFS'},'output-limit'],
+        [{ok:false,errorCode:'ENOENT'},'process-error'],
+        [{ok:false,signal:'SIGTERM'},'terminated'],
+        [{ok:false,exitCode:3},'exit-error'],
+        [{ok:true,stdout:''},'empty-response'],
+        [{ok:true,stdout:'null'},'missing-object'],
+        [{ok:true,stdout:'secret not JSON'},'invalid-response'],
+        [{ok:true,stdout:'[]'},'invalid-response'],
+    ];
+    for (const [result,kind] of cases) {
+        const parsed = parseObjectQuery({stdout:'',stderr:'secret password/path',...result});
+        assert.equal(parsed.failure.kind,kind);
+        assert.equal(parsed.value,null);
+        assert.ok(!JSON.stringify(parsed).includes('secret'));
+    }
+    assert.deepEqual(parseObjectQuery({ok:true,stdout:'{"native":{}}'}),{value:{native:{}},failure:null});
 });
 
 test('does not trust an unrelated configured service or historical PID', () => {

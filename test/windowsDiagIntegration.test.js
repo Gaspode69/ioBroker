@@ -70,6 +70,8 @@ require('node:child_process').spawnSync = (command, args, options) => {
         if (script.includes('Win32_Process')) return ok(JSON.stringify([
             {ProcessId:3548,Name:'iobroker.exe',CommandLine:path.join(process.cwd(),'daemon/iobroker.exe'),WorkingSetSize:28730982},
             {ProcessId:5108,ParentProcessId:3548,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'controller.js')+'"',WorkingSetSize:620547277},
+            {ProcessId:52,ParentProcessId:5108,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'node_modules/iobroker.web/main.js')+'" --instance 0',WorkingSetSize:1024},
+            {ProcessId:53,ParentProcessId:52,Name:'conhost.exe',CommandLine:'conhost.exe secret-command-line',WorkingSetSize:1024},
             {ProcessId:9999,Name:'node.exe',CommandLine:'node C:/other/controller.js',WorkingSetSize:900000000}
         ]));
         if (script.includes('Win32_PageFileUsage')) return ok(JSON.stringify({Configured:['?:\\\\pagefile.sys'],AutomaticManaged:true,ConfiguredAvailable:true,UsageAvailable:true,Usage:[{Name:'C:\\\\pagefile.sys',CurrentUsage:0,AllocatedBaseSize:1280,PeakUsage:0}]}));
@@ -138,8 +140,19 @@ function New-Object {
             const version = process.env.IOB_DIAG_FIXTURE_HOST_OLD ? '7.0.0' : process.env.IOB_DIAG_FIXTURE_HOST_BASE ? '8.0.0' : '8.0.0-beta.7';
             return ok(remote + '\\n' + 'test-local Local Controller (version: ' + version + ', hostname: test-local  , alive, uptime: 20)');
         }
-        if (args[1] === 'object' && args[3] === 'system.config') return ok(JSON.stringify({common:{activeRepo:'stable'}}));
-        if (args[1] === 'object' && args[3] === 'system.repositories') return ok(JSON.stringify({native:{repositories:{stable:{json:{'js-controller':{version:'8.0.0'},web:{version:'9.7.0'}}}}}}));
+        const cacheMode = process.env.IOB_DIAG_FIXTURE_CACHE;
+        if (args[1] === 'object' && ['system.config','system.repositories'].includes(args[3]) && options.timeout !== 30000) throw new Error('Cache queries need a bounded 30-second budget');
+        if (args[1] === 'object' && args[3] === 'system.config') {
+            if (cacheMode === 'config-timeout') return {status:null,error:Object.assign(new Error('secret'),{code:'ETIMEDOUT'}),stdout:'',stderr:'secret'};
+            return ok(JSON.stringify({common:{activeRepo:'stable'}}));
+        }
+        if (args[1] === 'object' && args[3] === 'system.repositories') {
+            if (cacheMode === 'timeout') return {status:null,error:Object.assign(new Error('secret'),{code:'ETIMEDOUT'}),stdout:'',stderr:'secret'};
+            if (cacheMode === 'oversized') return {status:null,error:Object.assign(new Error('secret'),{code:'ENOBUFS'}),stdout:'',stderr:'secret'};
+            if (cacheMode === 'exit') return {status:3,stdout:'',stderr:'secret password/path'};
+            if (cacheMode === 'bad-json') return ok('secret not JSON');
+            return ok(JSON.stringify({native:{repositories:{stable:{json:cacheMode === 'empty-cache' ? null : {'js-controller':{version:'8.0.0'},web:{version:'9.7.0'}}}}}}));
+        }
         if (args[1] === 'object') return ok('{"native":{"auth":true}}');
         return ok('');
     }
@@ -183,6 +196,8 @@ function New-Object {
     assert.match(full.stdout, /zigbee\.0/);
     assert.match(full.stdout, /Windows service wrapper\s+PID 3548/);
     assert.match(full.stdout, /js-controller\s+PID 5108/);
+    assert.match(full.stdout, /conhost\.exe \[web\.0\]\s+PID 53/);
+    assert.doesNotMatch(full.stdout, /secret-command-line/);
     assert.doesNotMatch(full.stdout, /PID 9999/);
     assert.match(full.stdout, /Pagefile management\s*: Automatic \(Windows\)/);
     assert.match(full.stdout, /0 MiB used \/ 1280 MiB allocated/);
@@ -255,6 +270,17 @@ function New-Object {
     assert.equal(oldHost.status, 0, oldHost.stderr);
     assert.match(oldHost.stdout, /WARNING: Installed package 8\.0\.0-beta\.7; host-reported version 7\.0\.0/);
     assert.doesNotMatch(oldHost.stdout, /Restart ioBroker/);
+    for (const options of [[],['--summary']]) {
+        for (const [mode,reason] of [['timeout','query exceeded 30-second time limit'],['oversized','output limit exceeded'],['exit','command failed (3)'],['bad-json','invalid JSON/object response'],['empty-cache',null],['config-timeout','query exceeded 30-second time limit']]) {
+            const cache = execute(options,{IOB_DIAG_FIXTURE_CACHE:mode});
+            assert.equal(cache.status,0,cache.stderr);
+            assert.match(cache.stdout,/Packages without cache data\s*: 1 /);
+            assert.doesNotMatch(cache.stdout,/  web\s*: version missing from cache|secret/);
+            assert.match(cache.stdout,/js-controller\s*: prerelease version/);
+            if (reason) assert.ok(cache.stdout.includes(reason),mode);
+            else assert.doesNotMatch(cache.stdout,/Cache query\s*:/);
+        }
+    }
     for (const options of [[],['--summary'],['--summary','--de']]) {
         const baseHost = execute(options, {IOB_DIAG_FIXTURE_HOST_BASE:'1'});
         assert.equal(baseHost.status,0,baseHost.stderr);

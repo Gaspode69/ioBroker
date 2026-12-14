@@ -83,8 +83,21 @@ function selectIobProcesses(snapshot, service, root, diagnosticPid) {
             changed = true;
         }
     }
+    const ownerOf = item => {
+        const visited = new Set();
+        let current = item;
+        while (current && !visited.has(Number(current.ProcessId))) {
+            visited.add(Number(current.ProcessId));
+            if (current.Label === 'js-controller' || /^[a-z][a-z0-9_-]*\.\d+$/i.test(current.Label)) return current.Label;
+            const parent = selected.get(Number(current.ParentProcessId));
+            current = parent && childrenOf(current, parent) ? parent : null;
+        }
+        return null;
+    };
     const processes = [...selected.values()].map(item => ({
         Id: Number(item.ProcessId), Label: item.Label, WorkingSet64: item.WorkingSetSize,
+        ProcessName: String(item.Name || '').split(/[\\/]/).pop(),
+        ParentId: Number(item.ParentProcessId) || null, Owner: ownerOf(item),
     })).sort((a, b) => Number(b.WorkingSet64 || 0) - Number(a.WorkingSet64 || 0));
     return {
         processes,
@@ -152,6 +165,22 @@ function compareControllerVersions(installed, reported) {
     return installedCore === reportedCore ? 'build-unknown' : 'different';
 }
 
+// Keep structured failure details, never raw stderr/exception messages, which
+// may contain credentials, paths or connection strings from database clients.
+function parseObjectQuery(result) {
+    if (result.timedOut) return { value: null, failure: { kind: 'timeout' } };
+    if (result.errorCode) return { value: null, failure: { kind: result.errorCode === 'ENOBUFS' ? 'output-limit' : 'process-error', code: result.errorCode } };
+    if (result.signal) return { value: null, failure: { kind: 'terminated', code: result.signal } };
+    if (!result.ok) return { value: null, failure: { kind: 'exit-error', code: result.exitCode ?? null } };
+    if (!result.stdout?.trim()) return { value: null, failure: { kind: 'empty-response' } };
+    try {
+        const value = JSON.parse(result.stdout);
+        if (value === null) return { value: null, failure: { kind: 'missing-object' } };
+        if (typeof value !== 'object' || Array.isArray(value)) return { value: null, failure: { kind: 'invalid-response' } };
+        return { value, failure: null };
+    } catch { return { value: null, failure: { kind: 'invalid-response' } }; }
+}
+
 function controllerStatus(result) {
     // A killed/failed invocation may have printed a partial result. Do not treat
     // that as proof that the controller is stopped (or available for queries).
@@ -196,4 +225,4 @@ $readable = @($logs | Where-Object Available).Count
 }`;
 }
 
-module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions };
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery };

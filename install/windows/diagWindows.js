@@ -10,11 +10,12 @@ const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
-const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions } = require('./diagWindowsSupport');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-14.3';
+const VERSION = '2026-12-14.4';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
+const CACHE_QUERY_TIMEOUT = 30000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
 const args = rawArgs.filter(arg => arg !== '--allow-root');
 const german = args.includes('--de');
@@ -141,9 +142,11 @@ function npmVersion(tool) {
 }
 
 function getCachedUpdates() {
+    const queryFailures = [];
     const readObject = id => {
-        const result = iob(['object', 'get', id]);
-        try { return result.ok ? JSON.parse(result.stdout) : null; } catch { return null; }
+        const result = parseObjectQuery(iob(['object', 'get', id], CACHE_QUERY_TIMEOUT));
+        if (result.failure) queryFailures.push({ object: id, ...result.failure });
+        return result.value;
     };
     const config = readObject('system.config');
     const repositories = readObject('system.repositories');
@@ -155,7 +158,7 @@ function getCachedUpdates() {
             if (version) installed[name.slice('iobroker.'.length)] = version;
         }
     } catch { /* Missing installation: leave update status unknown. */ }
-    return cachedUpdates(repositories?.native?.repositories, config?.common?.activeRepo, installed);
+    return { ...cachedUpdates(repositories?.native?.repositories, config?.common?.activeRepo, installed), queryFailures };
 }
 
 function npmCommand(tool, commandArgs, timeout = TIMEOUT) {
@@ -886,10 +889,28 @@ async function main() {
             'controller-status-unavailable': l('controller status unavailable; cache not queried', 'Controllerstatus nicht verfügbar; Cache nicht abgefragt'),
         };
         if (adapterUpdates.unavailableRepositories.length) line(l('Unavailable repo caches', 'Nicht verfügbare Repo-Caches'), adapterUpdates.unavailableRepositories.join(', '));
+        const queryReasons = {
+            'timeout': l(`query exceeded ${CACHE_QUERY_TIMEOUT / 1000}-second time limit`, `Abfrage hat das Zeitlimit von ${CACHE_QUERY_TIMEOUT / 1000} Sekunden überschritten`),
+            'output-limit': l('output limit exceeded', 'Ausgabelimit überschritten'),
+            'process-error': l('command could not be executed', 'Befehl konnte nicht ausgeführt werden'),
+            'terminated': l('command was terminated', 'Befehl wurde abgebrochen'),
+            'exit-error': l('command failed', 'Befehl fehlgeschlagen'),
+            'empty-response': l('empty response', 'leere Antwort'),
+            'missing-object': l('object unavailable', 'Objekt nicht verfügbar'),
+            'invalid-response': l('invalid JSON/object response', 'ungültige JSON-/Objektantwort'),
+        };
+        const failures = adapterUpdates.queryFailures || [];
+        for (const failure of failures) line(l('Cache query', 'Cache-Abfrage'), `${failure.object}: ${queryReasons[failure.kind]}${failure.code != null ? ` (${failure.code})` : ''}`);
         for (const issue of adapterUpdates.issues) line(l('Assessment incomplete', 'Prüfung unvollständig'), reasons[issue]);
         if (adapterUpdates.unassessed.length) {
             line(l('Unassessed packages', 'Nicht bewertete Pakete'), adapterUpdates.unassessed.length);
-            for (const item of adapterUpdates.unassessed) line(`  ${item.name}`, reasons[item.reason]);
+            const cacheUnavailable = failures.length || adapterUpdates.unavailableRepositories.length || adapterUpdates.issues.includes('no-active-repository');
+            const missing = adapterUpdates.unassessed.filter(item => item.reason === 'missing-repository-version');
+            if (cacheUnavailable && missing.length) line(l('Packages without cache data', 'Pakete ohne Cache-Daten'), `${missing.length} (${l('repository data unavailable; not assessed', 'Repository-Daten nicht verfügbar; nicht bewertet')})`);
+            for (const item of adapterUpdates.unassessed) {
+                if (cacheUnavailable && item.reason === 'missing-repository-version') continue;
+                line(`  ${item.name}`, reasons[item.reason]);
+            }
         }
     }
 
@@ -1081,7 +1102,11 @@ async function main() {
     heading(text.iobMemory);
     if (iobProcesses.length) {
         for (const processInfo of iobProcesses) {
-            console.log(`  ${String(processInfo.Label).padEnd(28)} PID ${String(processInfo.Id).padEnd(7)} ${formatBytes(processInfo.WorkingSet64)}`);
+            const generic = ['ioBroker child process', 'ioBroker process'].includes(processInfo.Label);
+            const label = generic && processInfo.ProcessName
+                ? `${processInfo.ProcessName}${processInfo.Owner ? ` [${processInfo.Owner}]` : processInfo.ParentId ? ` [parent PID ${processInfo.ParentId}]` : ''}`
+                : processInfo.Label;
+            console.log(mask(`  ${String(label).padEnd(28)} PID ${String(processInfo.Id).padEnd(7)} ${formatBytes(processInfo.WorkingSet64)}`));
         }
         line(l('ioBroker working-set sum', 'ioBroker-Working-Set-Summe'), formatBytes(iobProcessMemoryTotal));
         console.log(l('Working sets include shared pages; this is not unique physical memory usage.', 'Working Sets enthalten gemeinsam genutzte Seiten; dies ist kein exklusiver physischer Speicherverbrauch.'));
