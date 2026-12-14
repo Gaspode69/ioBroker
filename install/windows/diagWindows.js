@@ -12,7 +12,7 @@ const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-14.1';
+const VERSION = '2026-12-14.2';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const rawArgs = process.argv.slice(3); // iob.bat also passes the "diag" command
@@ -21,21 +21,9 @@ const german = args.includes('--de');
 const unmasked = args.includes('--unmask');
 const summaryOnly = args.some(arg => ['--summary', '--short', '--zusammenfassung', '--kurz', '-s', '-k'].includes(arg));
 
-// The Start-menu command prompt is created with a rather small scrollback buffer.
-// Increase only the buffer; unlike "mode con", SetBufferSize keeps the visible
-// window dimensions unchanged. Never shrink a larger existing buffer.
-if (process.platform === 'win32') {
-    const resizeBuffer = [
-        'try {',
-        '$width = [Math]::Max(160, [Console]::BufferWidth)',
-        '$height = [Math]::Max(9999, [Console]::BufferHeight)',
-        '[Console]::SetBufferSize($width, $height)',
-        '} catch {}',
-    ].join('\n');
-    spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', resizeBuffer], {
-        stdio: 'inherit',
-    });
-}
+// Leave the caller's window and scrollback buffer untouched. A wider buffer
+// creates a horizontal scrollbar in classic consoles. The report file provides
+// the complete output independently of the terminal's scrollback capacity.
 
 const text = {
     title: german ? 'ioBroker Diagnose' : 'ioBroker Diagnosis',
@@ -1225,4 +1213,8 @@ const report = createReport();
 main().catch(error => {
     console.error(mask(error.message));
     process.exitCode = 1;
-}).finally(() => report.close());
+}).finally(() => {
+    report.close();
+    const finished = process.exitCode ? l('IOBROKER DIAG FAILED', 'IOBROKER DIAG FEHLGESCHLAGEN') : l('IOBROKER DIAG COMPLETED', 'IOBROKER DIAG ABGESCHLOSSEN');
+    console.log(`\n${finished}\n`);
+});

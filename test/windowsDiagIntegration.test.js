@@ -36,6 +36,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const openSync = fs.openSync;
 const realSpawnSync = require('node:child_process').spawnSync;
+if (process.env.IOB_DIAG_FIXTURE_TTY) Object.defineProperty(process.stdout, 'isTTY', {value:true});
 fs.openSync = function(file, ...args) {
     if (args[0] === 'wx' && path.basename(file).startsWith('iob-diag-') &&
         (process.env.IOB_DIAG_FIXTURE_REPORT_FAIL === 'all' ||
@@ -49,6 +50,8 @@ require('node:child_process').spawnSync = (command, args, options) => {
     if (/where\\.exe$/i.test(command)) return ok(path.join(process.cwd(), 'tools', args[0]));
     if (/powershell\\.exe$/i.test(command)) {
         const script = args.includes('-EncodedCommand') ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : args.at(-1);
+        if (/SetBufferSize|SetWindowSize|SetWindowPosition/.test(script)) throw new Error('Diagnostics must leave console geometry unchanged');
+        if (process.env.IOB_DIAG_FIXTURE_CRASH) throw new Error('Synthetic diagnostic failure');
         if (script.includes('Get-Command')) return ok(path.join(process.cwd(), 'tools', /npx/.test(script) ? 'npx.cmd' : 'npm.cmd'));
         if (script.includes('Get-WinEvent')) {
             const mode = process.env.IOB_DIAG_FIXTURE_EVENTS;
@@ -149,8 +152,9 @@ function New-Object {
             const label = options.includes('--de') ? 'Diagnosebericht' : 'Diagnostic report';
             const report = new RegExp(`^${label}: (.+)$`, 'm').exec(result.stdout)?.[1].trim();
             assert.ok(report, result.stderr);
-            const footer = `${label}: ${report}\n`;
-            assert.ok(result.stdout.endsWith(footer), 'Report path must be the final console line');
+            const completed = options.includes('--de') ? 'IOBROKER DIAG ABGESCHLOSSEN' : 'IOBROKER DIAG COMPLETED';
+            const footer = `${label}: ${report}\n\n${completed}\n\n`;
+            assert.ok(result.stdout.endsWith(footer), 'Console must finish with report path, completion message and a blank line');
             const bytes = fs.readFileSync(report);
             assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
             const saved = bytes.toString('utf8').replace(/^\uFEFF/, '');
@@ -161,9 +165,9 @@ function New-Object {
                 t.after(() => fs.unlinkSync(report));
             } else {
                 assert.equal(path.dirname(report), path.join(root, 'log'));
-                const reportOutput = result.stdout.replace(/^\[\d+\/\d+ \| \d+\.\d+s\] .* - (?:completed|abgeschlossen)\r?\n/gm, '');
+                const reportOutput = result.stdout.replace(/^\[\d+\/\d+\] [^\r\n]*\r/gm, '').replace(/^\[\d+\/\d+(?: \| \d+\.\d+s)?\] .*\r?\n/gm, '');
                 assert.equal(saved, reportOutput.slice(0, -footer.length), 'Report must contain the diagnostic output without progress or its path footer');
-                assert.doesNotMatch(saved, /^\[\d+\/\d+ \| \d+\.\d+s\]/m, 'Progress must remain console-only');
+                assert.doesNotMatch(saved, /^\[\d+\/\d+(?: \| \d+\.\d+s)?\]/m, 'Progress must remain console-only');
             }
         }
         return result;
@@ -197,6 +201,9 @@ function New-Object {
     assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
     assert.match(summary.stdout, /Regular Windows updates\s*: 1/);
     assert.match(summary.stdout, /Optional Windows updates\s*: 2/);
+    const tty = execute(['--summary'], {IOB_DIAG_FIXTURE_TTY:'1'});
+    assert.equal(tty.status, 0, tty.stderr);
+    assert.match(tty.stdout, /\[1\/12\] Reading system and installation information\r\[1\/12 \|/);
     assert.match(summary.stdout, /Event log queries\s*: complete sample/);
     for (const options of [[], ['--summary']]) {
         const partial = execute(options, {IOB_DIAG_FIXTURE_EVENTS:'partial'});
@@ -290,4 +297,12 @@ function New-Object {
     assert.match(noReport.stderr, /Could not create a diagnostic report file/);
     assert.match(noReport.stdout, /SUMMARY/);
     assert.doesNotMatch(noReport.stdout, /Diagnostic report:/);
+    assert.ok(noReport.stdout.endsWith('\nIOBROKER DIAG COMPLETED\n\n'));
+    const crashed = spawnSync(process.execPath, ['--require', preload, script, 'diag'], {
+        cwd:root, encoding:'utf8', timeout:10000, env:{...process.env,IOB_DIAG_FIXTURE_CRASH:'1'},
+    });
+    assert.equal(crashed.status, 1);
+    assert.match(crashed.stderr, /Synthetic diagnostic failure/);
+    assert.ok(crashed.stdout.endsWith('\nIOBROKER DIAG FAILED\n\n'));
+    assert.doesNotMatch(crashed.stdout, /IOBROKER DIAG COMPLETED/);
 });

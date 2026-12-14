@@ -7,8 +7,8 @@ Datenträger, Updates und Logdateien.
 Der Test installiert keine Updates, Adapter oder Pakete und stoppt oder startet den ioBroker-Dienst
 nicht. Die Testversion wird nicht in die vorhandene ioBroker-Installation kopiert. Sie legt lediglich
 einen Diagnosebericht im `log`-Verzeichnis der Installation an; falls das nicht möglich ist, wird das
-Windows-Temp-Verzeichnis verwendet. Zusätzlich wird der Puffer des aktuellen Konsolenfensters
-vergrößert, ohne dessen sichtbare Größe zu verändern.
+Windows-Temp-Verzeichnis verwendet. Fenstergröße und Konsolenpuffer werden nicht verändert.
+Die vollständige Ausgabe bleibt unabhängig von der Größe des Scrollback-Puffers im Bericht erhalten.
 
 Die Diagnose fragt Windows Update ab; dafür kann eine Internetverbindung erforderlich sein.
 ioBroker-Updates werden ausschließlich anhand der gespeicherten Repository-Caches bewertet. Die
@@ -118,9 +118,8 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.1` (erste zusätzliche
-Revision an diesem Tag). Bitte diese Angabe
-bei Rückmeldungen mit angeben.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.2` (zweite zusätzliche
+Revision an diesem Tag). Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die Controller-Statusabfrage darf bis zu 30 Sekunden dauern. Bei einem Timeout oder einer anderen
 fehlgeschlagenen Abfrage bleibt der Controllerstatus unbekannt; die Diagnose zeigt den Grund und
@@ -133,7 +132,13 @@ Fehlerkategorie angezeigt. Wenn nur ein Protokoll lesbar ist, werden die Zähler
 Teilstichprobe ausgewiesen. Abgefragt werden höchstens 200 kritische/Fehler-Ereignisse je Protokoll
 aus den letzten sieben Tagen.
 
-Am Ende zeigt die Diagnose den Pfad des gespeicherten Berichts an. IP-, IPv6- und MAC-Adressen werden
+Am Ende zeigt die Diagnose den Pfad des gespeicherten Berichts an, gefolgt von `IOBROKER DIAG COMPLETED`
+(deutsch: `IOBROKER DIAG ABGESCHLOSSEN`) und einer Leerzeile. Ein unerwarteter Abbruch wird stattdessen
+mit `IOBROKER DIAG FAILED` bzw. `IOBROKER DIAG FEHLGESCHLAGEN` angezeigt. Die Abschlussmeldung und die
+Fortschrittsanzeigen stehen nur in der Konsole, nicht im Bericht. Wenn eine ältere Testversion das
+Konsolenfenster bereits verbreitert hat, bitte für den nächsten Test ein neues Konsolenfenster öffnen.
+
+IP-, IPv6- und MAC-Adressen werden
 standardmäßig maskiert. Der Bericht kann trotzdem Benutzernamen, Hostnamen, Installationspfade,
 Prozessnamen, Adapterkonfigurationen und Inhalte aus ioBroker-Logs enthalten. Er muss deshalb vor
 einer Veröffentlichung vollständig auf persönliche oder sicherheitsrelevante Daten geprüft werden.

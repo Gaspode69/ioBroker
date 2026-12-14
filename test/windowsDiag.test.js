@@ -41,13 +41,13 @@ test('Windows diagnostics produces and saves a summary', { skip: process.platfor
     assert.ok(report);
     assert.equal(path.dirname(report), path.join(os.tmpdir(), 'iobroker-diag'));
     t.after(() => fs.unlinkSync(report));
-    const footer = `Diagnostic report: ${report}\n`;
+    const footer = `Diagnostic report: ${report}\n\nIOBROKER DIAG COMPLETED\n\n`;
     assert.ok(result.stdout.endsWith(footer));
     const bytes = fs.readFileSync(report);
     assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
     const saved = bytes.toString('utf8').replace(/^\uFEFF/, '');
     assert.match(result.stdout, /^\[1\/12 \| \d+\.\d+s\] Reading system and installation information - completed/m);
-    assert.equal(saved, result.stdout.replace(/^\[\d+\/\d+ \| \d+\.\d+s\] .* - (?:completed|abgeschlossen)\r?\n/gm, '').slice(0, -footer.length));
-    assert.doesNotMatch(saved, /^\[\d+\/\d+ \| \d+\.\d+s\]/m);
+    assert.equal(saved, result.stdout.replace(/^\[\d+\/\d+(?: \| \d+\.\d+s)?\] .*\r?\n/gm, '').slice(0, -footer.length));
+    assert.doesNotMatch(saved, /^\[\d+\/\d+(?: \| \d+\.\d+s)?\]/m);
     assert.ok(!saved.includes(report));
 });
