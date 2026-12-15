@@ -38,11 +38,13 @@ Die wichtigsten Dateien sind:
 - [`install/windows/diagWindows.js`](../install/windows/diagWindows.js): Hauptprogramm und Windows-Abfragen
 - [`install/windows/diagWindowsLogs.js`](../install/windows/diagWindowsLogs.js): begrenzte Analyse der ioBroker-Logs
 - [`install/windows/diagWindowsSupport.js`](../install/windows/diagWindowsSupport.js): Zuordnung aktueller Prozesse, Pagefile-Darstellung und Cache-Auswertung
+- [`install/windows/diagWindowsNpm.js`](../install/windows/diagWindowsNpm.js): gezielte Auswertung problematischer npm-Abhängigkeitszweige
 - [`lib-npx/installSetup.js`](../lib-npx/installSetup.js): spätere Einbindung des Befehls `iob diag`
 - [`test/windowsDiag.test.js`](../test/windowsDiag.test.js): grundlegende Windows-Tests
 - [`test/windowsDiagIntegration.test.js`](../test/windowsDiagIntegration.test.js): Integrationstest mit kontrollierten Antworten
 - [`test/windowsDiagLogs.test.js`](../test/windowsDiagLogs.test.js): Tests der Logauswertung und Lesebegrenzungen
 - [`test/windowsDiagSupport.test.js`](../test/windowsDiagSupport.test.js): Prozess-, Pagefile-, Unicode- und Cache-Tests
+- [`test/windowsDiagNpm.test.js`](../test/windowsDiagNpm.test.js): Abhängigkeits- und Peer-Konflikte, einschließlich eines isolierten Offline-Tests mit npm
 
 ## Voraussetzungen
 
@@ -129,8 +131,8 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-14.4` (vierte zusätzliche
-Revision an diesem Tag). Bitte diese Angabe bei Rückmeldungen mit angeben.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-15`.
+Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
 Bei gleicher Basisversion, aber abweichenden Vorab-/Buildangaben lässt sich der genaue laufende Build
@@ -173,6 +175,24 @@ Hilfsprozesse werden mit ihrem Programmnamen und, soweit aus dem Prozessbaum erk
 zugehörigen Adapter oder Controller angezeigt, beispielsweise `conhost.exe [web.0]`. Ohne eine
 solche Zuordnung wird gegebenenfalls die Eltern-PID angegeben. Vollständige Kommandozeilen und
 Programmpfade werden dafür nicht ausgegeben. Jeder Prozess bleibt nur einmal in der Speichersumme.
+
+Bei npm-Abhängigkeitsproblemen enthält die Vollausgabe zusätzlich einen gezielten Auszug aus dem
+logischen Abhängigkeitsbaum: betroffene Pakete und Versionen, zugehörige Abhängigkeitsketten und
+deklarierte Versionsanforderungen, einschließlich Peer-Anforderungen. So können etwa unterschiedliche
+Anforderungen zweier Pakete an dieselbe installierte Paketkopie nachvollzogen werden. Verschiedene
+installierte Kopien desselben Pakets werden anhand ihrer internen Pfade getrennt bewertet.
+
+Dafür wird einmal lokal `npm ls --all --long --json --offline --logs-max=0` ausgeführt, ohne Pakete zu
+installieren oder zu ändern. Es gelten 30 Sekunden Zeitlimit und 30 MiB Ausgabelimit. Der Auszug ist auf
+acht betroffene Pakete mit jeweils drei Ketten und zwölf Anforderungen begrenzt; verarbeitet werden
+höchstens 50000 Knoten bis Tiefe 60. Erreichte Auszugslimits werden angezeigt. Fehlen die Metadaten,
+bleibt die npm-Problemliste erhalten und der fehlende Kontext wird benannt. Die Zusammenfassung zeigt
+weiterhin nur die Anzahl der Probleme.
+
+Zusätzliche Paketbeschreibungen, Registry-URLs, freie Konfigurationsfelder und lokale Metadatenpfade
+werden nicht in diesen Auszug übernommen. Anforderungen, die keine einfachen Versionsangaben sind,
+werden durch einen Platzhalter ersetzt. Die bisherige Maskierung bleibt aktiv. Der Auszug zeigt
+deklarierte Anforderungen und ist kein vollständiger Nachweis der Laufzeitkompatibilität.
 
 Die Logauswertung zählt passende Controller-Prozessstartmeldungen und dedupliziert identische,
 datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen innerhalb einer Datei

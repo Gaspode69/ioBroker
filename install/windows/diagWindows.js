@@ -10,9 +10,10 @@ const { spawnSync } = require('node:child_process');
 const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
+const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-14.4';
+const VERSION = '2026-12-15';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -161,7 +162,7 @@ function getCachedUpdates() {
     return { ...cachedUpdates(repositories?.native?.repositories, config?.common?.activeRepo, installed), queryFailures };
 }
 
-function npmCommand(tool, commandArgs, timeout = TIMEOUT) {
+function npmCommand(tool, commandArgs, timeout = TIMEOUT, maxBuffer) {
     const candidates = [path.dirname(process.execPath)];
     if (process.platform === 'win32') {
         const found = powershell(`Get-Command '${tool}.cmd' -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }`);
@@ -169,19 +170,21 @@ function npmCommand(tool, commandArgs, timeout = TIMEOUT) {
     }
     for (const directory of candidates) {
         const cli = path.join(directory, 'node_modules', 'npm', 'bin', `${tool}-cli.js`);
-        if (fs.existsSync(cli)) return run(process.execPath, [cli, ...commandArgs], { timeout });
+        if (fs.existsSync(cli)) return run(process.execPath, [cli, ...commandArgs], { timeout, maxBuffer });
     }
     return { ok: false, stdout: '', stderr: `${tool} CLI not found` };
 }
 
 function getNpmTree() {
     if (!fs.existsSync(path.join(rootDir, 'node_modules'))) return null;
-    const result = npmCommand('npm', ['ls', '--all', '--json', '--prefix', rootDir], 30000);
+    const result = npmCommand('npm', ['ls', '--all', '--long', '--json', '--offline', '--logs-max=0', '--prefix', rootDir], 30000, 30 * 1024 * 1024);
     try {
+        if (result.timedOut || result.errorCode || result.signal) return null;
         const tree = JSON.parse(result.stdout);
+        if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return null;
         // npm exits with code 1 for dependency problems, but still returns useful JSON.
         if (!Array.isArray(tree.problems) && !result.ok) return null;
-        return [...new Set(tree.problems || [])];
+        return analyseNpmTree(tree);
     } catch {
         return null;
     }
@@ -745,7 +748,8 @@ async function main() {
     const historyStats = hasIobInstallation ? getHistoryStats() : { available: false, files: 0, truncated: false, top: [] };
 
     progress(9, l('Checking npm dependencies and serial devices', 'npm-Abhängigkeiten und serielle Geräte werden geprüft'));
-    const npmTreeProblems = hasIobInstallation ? getNpmTree() : null;
+    const npmDiagnostics = hasIobInstallation ? getNpmTree() : null;
+    const npmTreeProblems = npmDiagnostics?.problems ?? null;
     const serialDevices = hasIobInstallation ? getSerialDevices() : [];
     // Startup logs may omit prerelease suffixes and may belong to earlier runs.
     // Only the matching live host can supply the running controller's version.
@@ -1154,12 +1158,21 @@ async function main() {
     line(l('Recommended Node.js', 'Empfohlenes Node.js'), versions.nodeJsRecommended || l('unknown', 'unbekannt'));
     line(l('Accepted Node.js', 'Unterstütztes Node.js'), asArray(versions.nodeJsAccepted).join(', ') || l('unknown', 'unbekannt'));
     if (/-/.test(nodeVersion)) console.log(german ? 'WARNUNG: Node.js ist eine Vorabversion.' : 'WARNING: Node.js is a pre-release version.');
-    console.log(`\n${l('npm dependency tree', 'npm-Abhängigkeitsbaum')}:`);
+    console.log(`\n${l('npm dependency check', 'npm-Abhängigkeitsprüfung')}:`);
     if (npmTreeProblems == null) {
         console.log(l('Could not inspect npm dependencies.', 'npm-Abhängigkeiten konnten nicht geprüft werden.'));
     } else if (npmTreeProblems.length) {
         for (const problem of npmTreeProblems.slice(0, 10)) console.log(`  - ${mask(problem)}`);
         if (npmTreeProblems.length > 10) console.log(l('Only the first 10 problems are shown.', 'Es werden nur die ersten 10 Probleme angezeigt.'));
+        console.log(l('Affected dependency branches and declared requirements (local npm data):', 'Betroffene Abhängigkeitszweige und deklarierte Anforderungen (lokale npm-Daten):'));
+        for (const detail of npmDiagnostics.details) {
+            line(`  ${detail.name}@${detail.version}`, detail.flags.join(', '));
+            for (const chain of detail.chains) console.log(mask(`    ${chain.join(' -> ')}`));
+            for (const requirement of detail.requirements) console.log(mask(`    ${requirement.from}: ${requirement.type} ${detail.name} "${requirement.spec}"`));
+            if (!detail.requirements.length) console.log(l('    Requirements unavailable in npm output.', '    Anforderungen in der npm-Ausgabe nicht verfügbar.'));
+        }
+        if (!npmDiagnostics.details.length) console.log(l('Dependency branch metadata unavailable in npm output.', 'Metadaten der Abhängigkeitszweige in der npm-Ausgabe nicht verfügbar.'));
+        if (npmDiagnostics.limited) console.log(l('Dependency excerpt limited (up to 8 packages, 3 chains and 12 requirements each; 50000 nodes / depth 60).', 'Abhängigkeitsauszug begrenzt (bis zu 8 Pakete, je 3 Ketten und 12 Anforderungen; 50000 Knoten / Tiefe 60).'));
     } else {
         console.log(l('npm reports no dependency problems.', 'npm meldet keine Abhängigkeitsprobleme.'));
     }

@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-15 adds bounded dependency-branch and declared peer/dependency requirement excerpts for npm problems using local offline npm long JSON; full manifests, registry URLs and non-version specifications are omitted from the excerpt
 * Windows diagnostics 2026-12-14.4 preserves cache query failure categories with bounded 30-second queries, groups packages affected by unavailable repository data and identifies helper processes by executable name and adapter/controller ancestry without printing command lines
 * Windows diagnostics 2026-12-14.3 labels controller versions reported by the host and avoids restart advice for ambiguous prerelease/build differences; incomplete cached update checks retain detected update counts and list unassessed packages and reasons
 * Windows diagnostics 2026-12-14.2 leaves console window/buffer dimensions unchanged to avoid introducing horizontal scrollbars and prints an explicit completion/failure message after the report path

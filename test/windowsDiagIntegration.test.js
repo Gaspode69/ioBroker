@@ -112,7 +112,15 @@ function New-Object {
     }
     if (/npm-cli\\.js$/.test(args[0])) {
         if (args.includes('ls') && process.env.IOB_DIAG_FIXTURE_NPM_UNAVAILABLE) return { status: null, error: new Error('timeout'), stdout: '', stderr: '' };
-        if (args.includes('ls')) return { status: 1, stdout: JSON.stringify({ problems: ['missing: example@1, required by 192.168.1.23'] }), stderr: 'ELSPROBLEMS' };
+        if (args.includes('ls')) {
+            if (!args.includes('--long') || !args.includes('--offline') || !args.includes('--logs-max=0')) throw new Error('npm diagnostics must use bounded local metadata');
+            const api={version:'1.10.0',path:path.join(process.cwd(),'node_modules/plugin/node_modules/@opentelemetry/api'),invalid:true,resolved:'https://user:secret@example.invalid/api.tgz'};
+            return {status:1,stdout:JSON.stringify({problems:['invalid: @opentelemetry/api@1.10.0 192.168.1.23'],dependencies:{
+                'iobroker.js-controller':{version:'8.0.0',dependencies:{'@iobroker/plugin-sentry':{version:'3.2.1',_dependencies:{'@opentelemetry/api':'^1.9.1'},dependencies:{
+                    '@opentelemetry/api':api,'@opentelemetry/sdk-trace-base':{version:'2.12.1',peerDependencies:{'@opentelemetry/api':'>=1.3.0 <1.10.0'},dependencies:{'@opentelemetry/api':api}}
+                }}}}
+            }}),stderr:'ELSPROBLEMS'};
+        }
         return ok('11.0.0');
     }
     if (/npx-cli\\.js$/.test(args[0])) return ok('11.0.0');
@@ -190,7 +198,11 @@ function New-Object {
     };
     const full = execute([]);
     assert.equal(full.status, 0, full.stderr);
-    assert.match(full.stdout, /missing: example@1/);
+    assert.match(full.stdout, /invalid: @opentelemetry\/api@1\.10\.0/);
+    assert.match(full.stdout, /iobroker\.js-controller@8\.0\.0 -> @iobroker\/plugin-sentry@3\.2\.1 -> @opentelemetry\/api@1\.10\.0/);
+    assert.match(full.stdout, /@iobroker\/plugin-sentry@3\.2\.1: dependency @opentelemetry\/api "\^1\.9\.1"/);
+    assert.match(full.stdout, /@opentelemetry\/sdk-trace-base@2\.12\.1: peer @opentelemetry\/api ">=1\.3\.0 <1\.10\.0"/);
+    assert.doesNotMatch(full.stdout,/secret@example/);
     assert.match(full.stdout, /USB Serial \(COM3\)/);
     assert.match(full.stdout, /Restart loops detected by js-controller/);
     assert.match(full.stdout, /zigbee\.0/);
