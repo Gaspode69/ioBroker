@@ -340,11 +340,14 @@ function New-Object {
         const stopped = execute(options, { IOB_DIAG_FIXTURE_STOPPED: '1' });
         assert.equal(stopped.status, 0, stopped.stderr);
         assert.match(stopped.stdout, /js-controller running\s*: not running/);
+        assert.match(stopped.stdout, /Assessment incomplete\s*: controller stopped; cache not queried/);
+        assert.doesNotMatch(stopped.stdout, /controller status unavailable; cache not queried/);
         assert.doesNotMatch(stopped.stdout, /is still running|js-controller running\s*: 8\.0\.0/);
         for (const mode of ['timeout','error','exit','empty']) {
             const unknown = execute(options, {IOB_DIAG_FIXTURE_STATUS:mode});
             assert.equal(unknown.status, 0, unknown.stderr);
             assert.match(unknown.stdout, /js-controller running\s*: unknown/);
+            assert.match(unknown.stdout, /Assessment incomplete\s*: controller status unavailable; cache not queried/);
             assert.doesNotMatch(unknown.stdout, /service is not running|js-controller running\s*: not running/);
             if (mode === 'timeout') assert.match(unknown.stdout, /Status query exceeded its 30-second time limit/);
             if (mode === 'error') assert.match(unknown.stdout, /Status query failed \(ENOENT\)/);

@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-17.3';
+const VERSION = '2026-12-17.4';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -760,7 +760,7 @@ async function main() {
     const activeInstances = instanceResult.ok ? (instanceResult.stdout.match(/^\+\s+system\.adapter\./gm) || []).length : l('unknown', 'unbekannt');
 
     progress(10, l('Checking adapter updates and ioBroker data', 'Adapter-Updates und ioBroker-Daten werden geprüft'));
-    const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [], unassessed: [], unavailableRepositories: [], issues: ['controller-status-unavailable'] };
+    const adapterUpdates = queryLiveIob ? getCachedUpdates() : { updates: [], complete: false, active: [], unassessed: [], unavailableRepositories: [], issues: [status === 'stopped' ? 'controller-stopped' : 'controller-status-unavailable'] };
     const repositoriesResult = queryLiveIob && !summaryOnly ? iob(['repo', 'list']) : skippedLiveQuery;
     const installedAdaptersResult = queryLiveIob && !summaryOnly ? iob(['list', 'adapters'], 30000) : skippedLiveQuery;
     const pendingIobUpdates = adapterUpdates.complete
@@ -894,6 +894,7 @@ async function main() {
             'no-active-repository': l('active repository unavailable', 'aktives Repository nicht ermittelbar'),
             'installed-packages-unavailable': l('installed packages unavailable', 'installierte Pakete nicht ermittelbar'),
             'controller-status-unavailable': l('controller status unavailable; cache not queried', 'Controllerstatus nicht verfügbar; Cache nicht abgefragt'),
+            'controller-stopped': l('controller stopped; cache not queried', 'Controller gestoppt; Cache nicht abgefragt'),
         };
         if (adapterUpdates.unavailableRepositories.length) line(l('Unavailable repo caches', 'Nicht verfügbare Repo-Caches'), adapterUpdates.unavailableRepositories.join(', '));
         const queryReasons = {

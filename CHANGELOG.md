@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-17.4 distinguishes a stopped controller from an unavailable controller status when explaining skipped cached update checks
 * Windows diagnostics 2026-12-17.3 balances error examples across adapter types, prioritizes the newest and most frequent errors, limits each type to two examples and reports omitted groups
 * Windows diagnostics 2026-12-17.2 explicitly labels a stopped controller with no assigned processes in both full and summary reports
 * Windows diagnostics 2026-12-17.1 ignores PID 0 reported by stopped services when identifying the wrapper, preventing Windows system processes from being included in ioBroker memory usage
