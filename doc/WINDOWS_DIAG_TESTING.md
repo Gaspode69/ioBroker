@@ -132,7 +132,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17.2`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17.3`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -202,7 +202,12 @@ Compact-Instanzstarts ohne eigenen Prozess sind keine Prozessstartmeldungen.
 
 Die Vollausgabe enthält zusätzlich bis zu zehn unterschiedliche Fehlermeldungen aus den bereits
 analysierten Logstichproben. Wiederholungen derselben Meldung werden instanzübergreifend gruppiert,
-nach Häufigkeit sortiert und mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt.
+mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt. Zuerst erscheint der jüngste,
+danach der häufigste Fehler. Weitere Plätze bevorzugen bisher weniger vertretene Adaptertypen,
+abwechselnd nach Aktualität und Häufigkeit. Je Adaptertyp werden über alle Instanzen höchstens
+zwei Beispiele gezeigt; insgesamt höchstens zehn. Auch Host-Meldungen erhalten eine eigene Kategorie.
+Die Anzahl gespeicherter, aber nicht angezeigter Fehlergruppen wird genannt. Die Fehlerzähler
+bleiben von dieser Auswahl unberührt.
 Für die Gruppierung wird der Absender mit PID entfernt; unterschiedliche Zahlen oder Pfade innerhalb
 einer Fehlermeldung bleiben unterscheidbar. Höchstens fünf betroffene Instanzen werden je Gruppe genannt.
 

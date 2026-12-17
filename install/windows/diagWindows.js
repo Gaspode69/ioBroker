@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-17.2';
+const VERSION = '2026-12-17.3';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -1276,7 +1276,7 @@ async function main() {
     }
 
     heading(l('REPRESENTATIVE LOG ERRORS', 'BEISPIELE AUS FEHLERLOGS'));
-    console.log(l('Up to 10 distinct error messages, grouped across instances; newest example per group, ordered by frequency. Context is nearby output, not proof of cause.', 'Bis zu 10 unterschiedliche Fehlermeldungen, instanzübergreifend gruppiert; jüngstes Beispiel je Gruppe, nach Häufigkeit sortiert. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
+    console.log(l('Up to 10 distinct errors: newest first, then most frequent, then balanced across adapters by recency and frequency; at most 2 per adapter type (including all its instances). Newest example per group. Context is nearby output, not proof of cause.', 'Bis zu 10 unterschiedliche Fehler: zuerst der jüngste, dann der häufigste, danach verteilt über Adapter nach Aktualität und Häufigkeit; höchstens 2 je Adaptertyp (über alle seine Instanzen). Jüngstes Beispiel je Gruppe. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
     if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the analysed log samples.', 'Keine Fehlerbeispiele in den untersuchten Logstichproben gefunden.'));
     for (const example of logAnalysis.errorExamples) {
         line(l('Occurrences / instances', 'Vorkommen / Instanzen'), `${example.count} / ${example.instances.join(', ')}${example.instancesOmitted ? ', ...' : ''}`);
@@ -1286,7 +1286,8 @@ async function main() {
         for (const row of example.after) console.log(mask(`    ${row}`));
         console.log('');
     }
-    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 1000 groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 1000 Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
+    if (logAnalysis.errorExamplesOmitted) line(l('Additional error groups not shown', 'Weitere nicht angezeigte Fehlergruppen'), logAnalysis.errorExamplesOmitted);
+    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 10 examples, 2 per adapter type, 1000 stored groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 10 Beispiele, 2 je Adaptertyp, 1000 gespeicherte Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
 
     heading(text.logTail);
     for (const row of tailLog()) console.log(mask(row));

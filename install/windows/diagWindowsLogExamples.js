@@ -68,7 +68,7 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 
                         if (!group.instances.includes(instance)) {
                             if (group.instances.length < 5) group.instances.push(instance); else group.instancesOmitted = true;
                         }
-                        const sample = { file, timestamp, time, before: state.recent.filter(entry => nearby(entry.time, time)).map(entry => entry.row), error: clip(row), after: [] };
+                        const sample = { source: adapter ? adapter[1].replace(/\.\d+$/, '').toLowerCase() : instance, file, timestamp, time, before: state.recent.filter(entry => nearby(entry.time, time)).map(entry => entry.row), error: clip(row), after: [] };
                         if (!group.sample || (Number.isFinite(time) ? !Number.isFinite(group.sample.time) || time >= group.sample.time : !Number.isFinite(group.sample.time))) group.sample = sample;
                         state.pending = sample;
                         state.pendingTime = time;
@@ -86,8 +86,29 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 
             remember(last.state, row, last.time);
         },
         finish() {
-            const all = [...groups.values()].sort((a, b) => b.count - a.count || (b.sample.time || 0) - (a.sample.time || 0));
-            return { examples: all.slice(0, maxExamples).map(({ sample, ...group }) => ({ ...group, ...sample, time: undefined })), limited: limited || all.length > maxExamples };
+            const recent = (a, b) => (b.sample.time || 0) - (a.sample.time || 0) || b.count - a.count;
+            const frequent = (a, b) => b.count - a.count || recent(a, b);
+            const remaining = [...groups.values()];
+            const chosen = [];
+            const perSource = new Map();
+            while (remaining.length && chosen.length < maxExamples) {
+                // Reserve the first slots for the newest and most frequent
+                // errors, then favour sources not yet represented. Multiple
+                // instances of one adapter share the two-example allowance.
+                const rank = chosen.length % 2 === 0 ? recent : frequent;
+                remaining.sort((a, b) => (chosen.length < 2 ? 0 :
+                    (perSource.get(a.sample.source) || 0) - (perSource.get(b.sample.source) || 0)) || rank(a, b));
+                const index = remaining.findIndex(group => (perSource.get(group.sample.source) || 0) < 2);
+                if (index < 0) break;
+                const [group] = remaining.splice(index, 1);
+                chosen.push(group);
+                perSource.set(group.sample.source, (perSource.get(group.sample.source) || 0) + 1);
+            }
+            return {
+                examples: chosen.map(({ sample: { source, ...sample }, ...group }) => ({ ...group, ...sample, time: undefined })),
+                omitted: remaining.length,
+                limited: limited || remaining.length > 0,
+            };
         },
     };
 }

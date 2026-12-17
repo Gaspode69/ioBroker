@@ -171,6 +171,7 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow 
     result.rapidStarts = findRapidStarts(result.events);
     const examples = errorExamples.finish();
     result.errorExamples = examples.examples;
+    result.errorExamplesOmitted = examples.omitted;
     result.errorExamplesLimited = examples.limited;
     return result;
 }

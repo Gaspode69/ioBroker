@@ -222,12 +222,47 @@ test('error excerpts bound groups, output, context and line length without chang
     add('failure A',2);add('failure B',3);add('failure C',4);
     const result=collector.finish();
     assert.equal(result.examples.length,1);
-    assert.equal(result.examples[0].count,2);
+    assert.equal(result.examples[0].count,1);
     assert.equal(result.limited,true);
     assert.ok(result.examples[0].error.length<=56);
     const dir=fixture(t), file=path.join(dir,'iobroker.current.log');
     fs.writeFileSync(file,'2026-12-06 12:00:00.000 - info: web.0 (1) normal');
     assert.deepEqual((await analyseLogs([file])).errorExamples,[]);
+});
+
+test('error selection preserves recent rare causes and frequent errors without one adapter dominating', () => {
+    const collect = reverse => {
+        const collector = createErrorExamples();
+        const entries = [];
+        const add = (instance, body, time, repeats = 1) => {
+            for (let n = 0; n < repeats; n++) entries.push({row: `${instance} ${body}`, severity:'error', message:`${instance} (1) ${body}`, time, timestamp:String(time)});
+        };
+        for (let n = 0; n < 12; n++) add(`web.${n % 3}`, `Invalid pattern ${n}`, 100 + n, 30);
+        add('iot.0', 'Unauthorized', 200, 19);
+        add('hue.0', 'Connection failed', 300);
+        add('alexa2.0', 'Connection failed differently', 400);
+        entries.push({row:'host Sentry module missing', severity:'error', message:'host.test Sentry module missing', time:500, timestamp:'500'});
+        collector.startFile('synthetic.log');
+        for (const entry of reverse ? entries.reverse() : entries) collector.addEntry(entry);
+        return collector.finish();
+    };
+    for (const reverse of [false, true]) {
+        const result = collect(reverse);
+        assert.match(result.examples[0].error, /Sentry module missing/);
+        assert.equal(result.examples[1].count, 30);
+        assert.equal(result.examples.filter(example => example.instances.some(instance => instance.startsWith('web.'))).length, 2);
+        assert.ok(result.examples.some(example => example.instances.includes('iot.0')));
+        assert.ok(result.examples.some(example => example.instances.includes('hue.0')));
+        assert.ok(result.examples.some(example => example.instances.includes('alexa2.0')));
+        assert.equal(result.examples.length, 6);
+        assert.equal(result.omitted, 10);
+        assert.equal(result.limited, true);
+    }
+    const collector = createErrorExamples();
+    collector.startFile('many-adapters.log');
+    for (let n = 0; n < 15; n++) collector.addEntry({row:`failure ${n}`,severity:'error',message:`adapter${n}.0 failure ${n}`,time:n,timestamp:String(n)});
+    assert.equal(collector.finish().examples.length, 10);
+    assert.equal(collector.finish().omitted, 5);
 });
 
 test('error examples transform complete rows before truncation, preserving address masking', () => {
