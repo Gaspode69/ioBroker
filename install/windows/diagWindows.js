@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-15';
+const VERSION = '2026-12-17';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -719,7 +719,7 @@ async function main() {
 
     progress(4, l('Analysing ioBroker log files', 'ioBroker-Logdateien werden analysiert'));
     const logFiles = getLogFiles();
-    const logAnalysis = await analyseLogs(logFiles);
+    const logAnalysis = await analyseLogs(logFiles, undefined, { maskRow: mask });
     const instanceConfig = new Map();
     const candidates = [...new Set([...logAnalysis.rapidStarts.values()].map(item => item.instance))];
     // Bound extra read-only CLI queries; unknown configurations remain unclassified.
@@ -1271,6 +1271,19 @@ async function main() {
     for (const [instance, count] of [...logAnalysis.byInstance.entries()].sort((a, b) => b[1].errors - a[1].errors)) {
         console.log(`  ${instance.padEnd(30)} ${count.errors} error(s), ${count.warnings} warning(s)`);
     }
+
+    heading(l('REPRESENTATIVE LOG ERRORS', 'BEISPIELE AUS FEHLERLOGS'));
+    console.log(l('Up to 10 distinct error messages, grouped across instances; newest example per group, ordered by frequency. Context is nearby output, not proof of cause.', 'Bis zu 10 unterschiedliche Fehlermeldungen, instanzübergreifend gruppiert; jüngstes Beispiel je Gruppe, nach Häufigkeit sortiert. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
+    if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the analysed log samples.', 'Keine Fehlerbeispiele in den untersuchten Logstichproben gefunden.'));
+    for (const example of logAnalysis.errorExamples) {
+        line(l('Occurrences / instances', 'Vorkommen / Instanzen'), `${example.count} / ${example.instances.join(', ')}${example.instancesOmitted ? ', ...' : ''}`);
+        line(l('Example from', 'Beispiel aus'), example.file);
+        for (const row of example.before) console.log(mask(`    ${row}`));
+        console.log(mask(`  > ${example.error}`));
+        for (const row of example.after) console.log(mask(`    ${row}`));
+        console.log('');
+    }
+    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 1000 groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 1000 Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
 
     heading(text.logTail);
     for (const row of tailLog()) console.log(mask(row));

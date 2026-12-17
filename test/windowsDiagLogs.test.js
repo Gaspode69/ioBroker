@@ -7,6 +7,7 @@ const path = require('node:path');
 const { gzipSync } = require('node:zlib');
 const { test } = require('node:test');
 const { getLogFiles, analyseLogs, classifyRapidStarts } = require('../install/windows/diagWindowsLogs');
+const { createErrorExamples } = require('../install/windows/diagWindowsLogExamples');
 
 function fixture(t) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iob-diag-logs-'));
@@ -153,4 +154,85 @@ test('PID evidence uses event timestamps instead of file ordering', async t => {
     fs.writeFileSync(newer,'2026-12-10 12:00:00.000 - info: web.0 (999) running\n');
     fs.writeFileSync(older,'2026-12-09 12:00:00.000 - info: web.0 (888) old\n');
     assert.equal((await analyseLogs([newer,older])).processIds.get('web.0'),999);
+});
+
+test('historical error examples include same-process warnings and stack lines amid interleaved adapters', async t => {
+    const dir=fixture(t), file=path.join(dir,'iobroker.20261206.log.gz');
+    fs.writeFileSync(file,gzipSync([
+        '2026-12-06 12:00:00.000 - warn: web.0 (123) Sentry Plugin cannot load package "missing-module"',
+        '2026-12-06 12:00:00.010 - warn: admin.0 (456) unrelated secret',
+        '2026-12-06 12:00:00.020 - error: web.0 (123) Sentry Plugin disabled because it is not installed completely',
+        '2026-12-06 12:00:00.021 - error: web.0 (123)     at load (module.js:10:1)',
+        '    at initialize (module.js:20:1)',
+        '2026-12-06 12:00:00.030 - info: admin.0 (456) other work',
+        '    at unrelated (other.js:1:1)',
+        '2026-12-06 12:00:30.000 - warn: web.0 (123)     at tooLate (module.js:30:1)',
+    ].join('\n')));
+    const result=await analyseLogs([file]);
+    assert.equal(result.errors,2); // Existing line counts include formatted error stack lines.
+    assert.equal(result.errorExamples.length,1);
+    const sample=result.errorExamples[0];
+    assert.equal(sample.count,1);
+    assert.equal(sample.file,'iobroker.20261206.log.gz');
+    assert.match(sample.before.join('\n'),/missing-module/);
+    assert.match(sample.after.join('\n'),/at load[\s\S]*at initialize/);
+    assert.doesNotMatch(JSON.stringify(sample),/unrelated|tooLate/);
+});
+
+test('repeated messages group across instances; newest example wins regardless of file order', async t => {
+    const dir=fixture(t), newer=path.join(dir,'new.log'), older=path.join(dir,'old.log');
+    fs.writeFileSync(newer,[
+        '2026-12-07 12:00:00.000 - warn: web.0 (789) useful cause',
+        '2026-12-07 12:00:00.001 - error: web.0 (789) common failure',
+    ].join('\n'));
+    fs.writeFileSync(older,[
+        '2026-12-06 12:00:00.000 - error: admin.0 (456) common failure',
+        '2026-12-06 12:00:01.000 - error: admin.0 (456) common failure',
+    ].join('\n'));
+    const result=await analyseLogs([newer,older]);
+    assert.equal(result.errorExamples.length,1);
+    assert.equal(result.errorExamples[0].count,3);
+    assert.equal(result.errorExamples[0].file,'new.log');
+    assert.match(result.errorExamples[0].before[0],/useful cause/);
+    assert.deepEqual(new Set(result.errorExamples[0].instances),new Set(['web.0','admin.0']));
+});
+
+test('overlapping files do not duplicate error examples and process/file boundaries prevent false context', async t => {
+    const dir=fixture(t), first=path.join(dir,'first.log'), copy=path.join(dir,'copy.log.gz');
+    const rows=[
+        '2026-12-06 12:00:00.000 - warn: web.0 (111) wrong process cause',
+        '2026-12-06 12:00:00.001 - error: web.0 (222) failure',
+        '    at load (file.js:1:1)',
+    ].join('\n');
+    fs.writeFileSync(first,rows);fs.writeFileSync(copy,gzipSync(rows));
+    const result=await analyseLogs([first,copy]);
+    assert.equal(result.errorExamples[0].count,1);
+    assert.deepEqual(result.errorExamples[0].before,[]);
+    assert.equal(result.errorExamples[0].after.length,1);
+    fs.writeFileSync(first,'2026-12-06 12:00:00.000 - warn: web.0 (222) previous file cause');
+    fs.writeFileSync(copy,gzipSync('2026-12-06 12:00:00.001 - error: web.0 (222) failure'));
+    assert.deepEqual((await analyseLogs([first,copy])).errorExamples[0].before,[]);
+});
+
+test('error excerpts bound groups, output, context and line length without changing error counts', async t => {
+    const collector=createErrorExamples({maxGroups:2,maxExamples:1,maxLineLength:50,afterRows:1});
+    collector.startFile('test.log');
+    const add=(message,time)=>collector.addEntry({row:'x'.repeat(100)+message,severity:'error',message:`web.0 (1) ${message}`,time,timestamp:String(time)});
+    add('failure A',1);collector.addContinuation('    at first (x.js:1:1)');collector.addContinuation('    at second (x.js:2:1)');
+    add('failure A',2);add('failure B',3);add('failure C',4);
+    const result=collector.finish();
+    assert.equal(result.examples.length,1);
+    assert.equal(result.examples[0].count,2);
+    assert.equal(result.limited,true);
+    assert.ok(result.examples[0].error.length<=56);
+    const dir=fixture(t), file=path.join(dir,'iobroker.current.log');
+    fs.writeFileSync(file,'2026-12-06 12:00:00.000 - info: web.0 (1) normal');
+    assert.deepEqual((await analyseLogs([file])).errorExamples,[]);
+});
+
+test('error examples transform complete rows before truncation, preserving address masking', () => {
+    const collector=createErrorExamples({maxLineLength:50,transformRow:row=>row.replace('2001:db8:0:1:2:3:4:5','<IPv6>')});
+    collector.startFile('test.log');
+    collector.addEntry({row:'x'.repeat(44)+'2001:db8:0:1:2:3:4:5',severity:'error',message:'web.0 (1) failure',time:1,timestamp:'test'});
+    assert.equal(collector.finish().examples[0].error,'x'.repeat(44)+'<IPv6>');
 });

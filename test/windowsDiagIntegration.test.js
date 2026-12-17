@@ -25,6 +25,11 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
     for (const tool of ['npm', 'npx']) fs.writeFileSync(path.join(root, `tools/node_modules/npm/bin/${tool}-cli.js`), '');
     fs.writeFileSync(path.join(root, 'versions.json'), '{"nodeJsRecommended":24,"npmRecommended":11}');
     fs.writeFileSync(path.join(root, 'log/iobroker.current.log'), [
+        '2026-12-06 12:00:00.000 - warn: web.0 (123) Sentry Plugin cannot load package "missing-module" from 192.168.1.23',
+        '2026-12-06 12:00:00.000 - warn: web.0 (123) '.padEnd(990,'q')+'2001:DB8:0:1:2:3:4:5',
+        '2026-12-06 12:00:00.001 - error: web.0 (123) Sentry Plugin disabled because it is not installed completely',
+        '    at load (module.js:10:1)',
+        ...Array.from({length:30},(_,index)=>'2026-12-06 12:01:00.000 - info: web.0 (123) filler '+index),
         '2026-12-07 - info: host.test iobroker.js-controller version 8.0.0 js-controller starting',
         '2026-12-07 - error: zigbee.0 (123) failed at 192.168.1.23',
         '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
@@ -206,6 +211,11 @@ function New-Object {
     assert.match(full.stdout, /USB Serial \(COM3\)/);
     assert.match(full.stdout, /Restart loops detected by js-controller/);
     assert.match(full.stdout, /zigbee\.0/);
+    const examples=full.stdout.split('*** REPRESENTATIVE LOG ERRORS ***')[1].split('*** LAST 25 LOG LINES ***')[0];
+    assert.match(examples,/missing-module[\s\S]*Sentry Plugin disabled[\s\S]*at load/);
+    assert.doesNotMatch(examples,/q2001:/);
+    assert.match(examples,/q<IPv6>/);
+    assert.doesNotMatch(full.stdout.split('*** LAST 25 LOG LINES ***')[1],/Sentry Plugin disabled/);
     assert.match(full.stdout, /Windows service wrapper\s+PID 3548/);
     assert.match(full.stdout, /js-controller\s+PID 5108/);
     assert.match(full.stdout, /conhost\.exe \[web\.0\]\s+PID 53/);
@@ -229,6 +239,7 @@ function New-Object {
     assert.match(summary.stdout, /npm dependency problems\s*: 1/);
     assert.match(summary.stdout, /zigbee\.0\s*: 1/);
     assert.doesNotMatch(summary.stdout, /USB \/ SERIAL DEVICES|BASE SYSTEM/);
+    assert.doesNotMatch(summary.stdout,/REPRESENTATIVE LOG ERRORS|missing-module/);
     assert.match(summary.stdout, /Regular Windows updates\s*: 1/);
     assert.match(summary.stdout, /Optional Windows updates\s*: 2/);
     const tty = execute(['--summary'], {IOB_DIAG_FIXTURE_TTY:'1'});

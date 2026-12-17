@@ -37,6 +37,7 @@ Die wichtigsten Dateien sind:
 
 - [`install/windows/diagWindows.js`](../install/windows/diagWindows.js): Hauptprogramm und Windows-Abfragen
 - [`install/windows/diagWindowsLogs.js`](../install/windows/diagWindowsLogs.js): begrenzte Analyse der ioBroker-Logs
+- [`install/windows/diagWindowsLogExamples.js`](../install/windows/diagWindowsLogExamples.js): Auswahl repräsentativer Fehler mit kurzem Kontext
 - [`install/windows/diagWindowsSupport.js`](../install/windows/diagWindowsSupport.js): Zuordnung aktueller Prozesse, Pagefile-Darstellung und Cache-Auswertung
 - [`install/windows/diagWindowsNpm.js`](../install/windows/diagWindowsNpm.js): gezielte Auswertung problematischer npm-Abhängigkeitszweige
 - [`lib-npx/installSetup.js`](../lib-npx/installSetup.js): spätere Einbindung des Befehls `iob diag`
@@ -131,7 +132,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-15`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -198,6 +199,25 @@ Die Logauswertung zählt passende Controller-Prozessstartmeldungen und deduplizi
 datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen innerhalb einer Datei
 bleiben erhalten. Speicherlimits für Deduplizierung und Ereignisse werden bei Erreichen angezeigt.
 Compact-Instanzstarts ohne eigenen Prozess sind keine Prozessstartmeldungen.
+
+Die Vollausgabe enthält zusätzlich bis zu zehn unterschiedliche Fehlermeldungen aus den bereits
+analysierten Logstichproben. Wiederholungen derselben Meldung werden instanzübergreifend gruppiert,
+nach Häufigkeit sortiert und mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt.
+Für die Gruppierung wird der Absender mit PID entfernt; unterschiedliche Zahlen oder Pfade innerhalb
+einer Fehlermeldung bleiben unterscheidbar. Höchstens fünf betroffene Instanzen werden je Gruppe genannt.
+
+Zum Beispiel gehören bis zu drei vorausgehende Zeilen derselben Instanz/PID innerhalb von zehn
+Sekunden sowie bis zu fünf folgende Stackzeilen. Dadurch kann etwa eine konkrete Warnung zum fehlenden
+Paket vor einer pauschalen Plugin-Fehlermeldung sichtbar werden. Unpräfixierte Stackzeilen werden nur
+direkt an die vorhergehende Meldung angehängt. Kontext wird nicht über Dateigrenzen oder bekannte
+Prozesswechsel hinweg übernommen und ist kein Beweis für einen ursächlichen Zusammenhang.
+
+Die Auswahl speichert höchstens 1000 Fehlergruppen und 256 Kontextquellen je Datei; jede ausgegebene
+Zeile ist auf 1000 Zeichen begrenzt. Erreichte Grenzen werden angezeigt. Die bestehende Maskierung
+wird vor dem Kürzen angewendet, damit auch lange Zeilen keine angeschnittenen unmaskierten IP-Adressen
+enthalten. `--unmask` gilt weiterhin. Die Zusammenfassung erhält keine Fehlertexte. Die bisherigen
+Fehler-/Warnungszähler bleiben unverändert; separat protokollierte Stackzeilen können darin weiterhin
+mitzählen, während sie im Beispiel als Kontext erscheinen.
 
 Vom Controller ausdrücklich gemeldete Restart-Loops und zeitliche Auffälligkeiten werden getrennt
 angezeigt. Die Heuristik sucht mindestens fünf Starts derselben Instanz auf demselben Host innerhalb

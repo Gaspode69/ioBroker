@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createGunzip } = require('node:zlib');
 const { createHash } = require('node:crypto');
+const { createErrorExamples } = require('./diagWindowsLogExamples');
 
 // Diagnostic checks inspired by Thomas Braun's Windows port of diag.sh:
 // https://github.com/Grothesk242/ioBroker/commit/68a0e80165159fe6f1a3e1834cd7bbf5fbf01fa6
@@ -77,7 +78,7 @@ async function readLog(file, maxBytes) {
     return { content, truncated };
 }
 
-async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
+async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow } = {}) {
     const result = {
         errors: 0, warnings: 0, starts: 0, restarts: 0, truncated: 0, nulFiles: 0,
         analysed: 0, skipped: [], controllerVersion: null, duplicates: 0, dedupLimited: false,
@@ -85,6 +86,7 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
         processIds: new Map(), byInstance: new Map(), startsByInstance: new Map(), loopsByInstance: new Map(),
     };
     const seen = new Map();
+    const errorExamples = createErrorExamples({ transformRow: maskRow });
     const pidTimes = new Map();
     const addEvent = event => {
         if (result.events.length < 250000) result.events.push(event); else result.eventLimitReached = true;
@@ -102,17 +104,18 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
         }
         if (content.includes('\0')) result.nulFiles++;
         content = content.replace(/\0/g, '').replace(/\x1b\[[0-9;]*m/g, '');
+        errorExamples.startFile(path.basename(file));
         for (const row of content.split(/\r?\n/)) {
             const parsed = /^(?:(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?))?\s*)?\s*-\s*(silly|debug|info|warn|warning|error):\s+(.+)$/i.exec(row);
-            if (!parsed) continue;
+            if (!parsed) { errorExamples.addContinuation(row); continue; }
             const timestamp = parsed[1] ? `${parsed[1]} ${parsed[2] || '00:00:00'}` : null;
             const time = timestamp ? Date.parse(timestamp.replace(' ', 'T')) : NaN;
+            let duplicate = false;
             if (Number.isFinite(time)) {
                 if (!result.firstTime || timestamp < result.firstTime) result.firstTime = timestamp;
                 if (!result.lastTime || timestamp > result.lastTime) result.lastTime = timestamp;
                 const key = createHash('sha256').update(row).digest('hex');
                 const previous = seen.get(key);
-                let duplicate = false;
                 if (previous) {
                     if (previous.file !== file) {
                         previous.maximum = Math.max(previous.maximum, previous.count);
@@ -126,8 +129,10 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
                     // the largest occurrence count, not merely one identical row.
                     seen.set(key, { file, count: 1, maximum: 0 });
                 } else result.dedupLimited = true;
-                if (duplicate) { result.duplicates++; continue; }
+                if (duplicate) result.duplicates++;
             }
+            errorExamples.addEntry({ row, severity: parsed[3], message: parsed[4], time, timestamp, duplicate });
+            if (duplicate) continue;
             const message = parsed[4];
             const host = /^host\.([^\s]+)\s+(.+)$/i.exec(message);
             const controllerStart = host && /^iobroker\.js-controller version\s+([^\s]+)\s+js-controller starting\b/i.exec(host[2]);
@@ -164,6 +169,9 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024) {
         }
     }
     result.rapidStarts = findRapidStarts(result.events);
+    const examples = errorExamples.finish();
+    result.errorExamples = examples.examples;
+    result.errorExamplesLimited = examples.limited;
     return result;
 }
 
