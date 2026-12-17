@@ -35,7 +35,11 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
         '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
         `2026-12-07 - info: mqtt.0 endpoints ${ipv6Addresses.join(' ')} http://[2001:db8::beef]:8081/path 2001:db8::99. loopback ::1 unspecified ::`,
         '',
-    ].join('\n'));
+    ].join('\n').replace(/2026-12-0[67](?: 12:\d{2}:\d{2}\.\d{3})?/g, value => {
+        const offset = Date.parse(value.replace(' ', 'T')) - Date.parse('2026-12-06T12:00:00');
+        const date = new Date(Date.now() - 13 * 60 * 60 * 1000 + offset);
+        return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().replace('T', ' ').slice(0, -1);
+    }));
     const preload = path.join(root, 'fixture.cjs');
     fs.writeFileSync(preload, `
 const path = require('node:path');

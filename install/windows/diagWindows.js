@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-17.4';
+const VERSION = '2026-12-17.5';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -645,24 +645,6 @@ function getLogFiles() {
     return findLogFiles(path.join(rootDir, 'log'));
 }
 
-function tailLog() {
-    const candidates = [path.join(rootDir, 'log', 'iobroker.current.log'), ...getLogFiles().filter(file => !/\.gz$/i.test(file))]
-        .filter((value, index, list) => fs.existsSync(value) && list.indexOf(value) === index)
-        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-    if (!candidates.length) return [];
-    const file = candidates[0];
-    const size = fs.statSync(file).size;
-    const length = Math.min(size, 256 * 1024);
-    const buffer = Buffer.alloc(length);
-    const handle = fs.openSync(file, 'r');
-    try {
-        fs.readSync(handle, buffer, 0, length, size - length);
-    } finally {
-        fs.closeSync(handle);
-    }
-    return buffer.toString('utf8').replace(/\0/g, '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).slice(-26, -1);
-}
-
 async function main() {
     let activeProgress = null;
     const finishProgress = () => {
@@ -719,7 +701,8 @@ async function main() {
 
     progress(4, l('Analysing ioBroker log files', 'ioBroker-Logdateien werden analysiert'));
     const logFiles = getLogFiles();
-    const logAnalysis = await analyseLogs(logFiles, undefined, { maskRow: mask });
+    const logAnalysisTime = Date.now();
+    const logAnalysis = await analyseLogs(logFiles, undefined, { maskRow: mask, errorSince: logAnalysisTime - 24 * 60 * 60 * 1000, errorUntil: logAnalysisTime });
     const instanceConfig = new Map();
     const candidates = [...new Set([...logAnalysis.rapidStarts.values()].map(item => item.instance))];
     // Bound extra read-only CLI queries; unknown configurations remain unclassified.
@@ -1277,8 +1260,9 @@ async function main() {
     }
 
     heading(l('REPRESENTATIVE LOG ERRORS', 'BEISPIELE AUS FEHLERLOGS'));
-    console.log(l('Up to 10 distinct errors: newest first, then most frequent, then balanced across adapters by recency and frequency; at most 2 per adapter type (including all its instances). Newest example per group. Context is nearby output, not proof of cause.', 'Bis zu 10 unterschiedliche Fehler: zuerst der jüngste, dann der häufigste, danach verteilt über Adapter nach Aktualität und Häufigkeit; höchstens 2 je Adaptertyp (über alle seine Instanzen). Jüngstes Beispiel je Gruppe. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
-    if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the analysed log samples.', 'Keine Fehlerbeispiele in den untersuchten Logstichproben gefunden.'));
+    console.log(l('Examples and occurrence counts cover only the last 24 hours before this diagnostic run. Overall log counters above cover the entire analysed period.', 'Beispiele und ihre Häufigkeiten beziehen sich nur auf die letzten 24 Stunden vor dieser Diagnose. Die Gesamtzähler oben gelten für den gesamten analysierten Zeitraum.'));
+    console.log(l('Up to 20 distinct error messages, grouped across instances and ordered newest first; newest example per group. Context is nearby output, not proof of cause.', 'Bis zu 20 unterschiedliche Fehlermeldungen, instanzübergreifend gruppiert und neueste zuerst; jüngstes Beispiel je Gruppe. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
+    if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the last 24 hours of the analysed log samples.', 'Keine Fehlerbeispiele der letzten 24 Stunden in den untersuchten Logstichproben gefunden.'));
     for (const example of logAnalysis.errorExamples) {
         line(l('Occurrences / instances', 'Vorkommen / Instanzen'), `${example.count} / ${example.instances.join(', ')}${example.instancesOmitted ? ', ...' : ''}`);
         line(l('Example from', 'Beispiel aus'), example.file);
@@ -1288,10 +1272,11 @@ async function main() {
         console.log('');
     }
     if (logAnalysis.errorExamplesOmitted) line(l('Additional error groups not shown', 'Weitere nicht angezeigte Fehlergruppen'), logAnalysis.errorExamplesOmitted);
-    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 10 examples, 2 per adapter type, 1000 stored groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 10 Beispiele, 2 je Adaptertyp, 1000 gespeicherte Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
+    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 20 examples, 1000 stored groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 20 Beispiele, 1000 gespeicherte Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
 
     heading(text.logTail);
-    for (const row of tailLog()) console.log(mask(row));
+    console.log(l('Newest timestamped entries across analysed log samples, including preceding files when needed; independent of the 24-hour example window.', 'Jüngste Einträge mit Zeitstempel aus den analysierten Logstichproben, bei Bedarf auch aus vorherigen Dateien; unabhängig vom 24-Stunden-Fenster der Beispiele.'));
+    for (const row of logAnalysis.tailLines) console.log(mask(row));
     console.log('```');
 }
 

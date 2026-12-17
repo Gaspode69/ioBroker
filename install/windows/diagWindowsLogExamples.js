@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 
 const isStack = text => /^(?:at\s|Caused by:|[A-Za-z]*Error(?:\s*\[[^\]]+\])?:)/.test(text.trim());
 
-function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 256, beforeRows = 3, afterRows = 5, maxLineLength = 1000, contextMs = 10000, transformRow = value => value } = {}) {
+function createErrorExamples({ maxGroups = 1000, maxExamples = 20, maxSources = 256, beforeRows = 3, afterRows = 5, maxLineLength = 1000, contextMs = 10000, since = -Infinity, until = Infinity, transformRow = value => value } = {}) {
     const groups = new Map();
     let sources = new Map();
     let last = null;
@@ -54,11 +54,23 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 
                 appendStack(state, row, duplicate);
             } else {
                 state.pending = null;
-                if (severity.toLowerCase() === 'error' && !duplicate) {
+                if (severity.toLowerCase() === 'error' && !duplicate &&
+                    ((since === -Infinity && until === Infinity) || (Number.isFinite(time) && time >= since && time <= until))) {
                     // Strip only the emitting instance/PID, not numbers or paths
                     // inside the message: different causes must stay distinct.
                     const signature = createHash('sha256').update(body).digest('hex');
                     let group = groups.get(signature);
+                    if (!group && groups.size >= maxGroups && maxGroups > 0) {
+                        limited = true;
+                        let oldestKey, oldestTime = Infinity;
+                        for (const [key, candidate] of groups) {
+                            const candidateTime = Number.isFinite(candidate.sample.time) ? candidate.sample.time : -Infinity;
+                            if (oldestKey === undefined || candidateTime < oldestTime) { oldestKey = key; oldestTime = candidateTime; }
+                        }
+                        // Keep the newest groups even when files are processed
+                        // oldest first. Counts can be partial at this storage cap.
+                        if (Number.isFinite(time) && time >= oldestTime) groups.delete(oldestKey);
+                    }
                     if (!group && groups.size < maxGroups) {
                         group = { count: 0, instances: [], instancesOmitted: false, sample: null };
                         groups.set(signature, group);
@@ -68,7 +80,7 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 
                         if (!group.instances.includes(instance)) {
                             if (group.instances.length < 5) group.instances.push(instance); else group.instancesOmitted = true;
                         }
-                        const sample = { source: adapter ? adapter[1].replace(/\.\d+$/, '').toLowerCase() : instance, file, timestamp, time, before: state.recent.filter(entry => nearby(entry.time, time)).map(entry => entry.row), error: clip(row), after: [] };
+                        const sample = { file, timestamp, time, before: state.recent.filter(entry => nearby(entry.time, time)).map(entry => entry.row), error: clip(row), after: [] };
                         if (!group.sample || (Number.isFinite(time) ? !Number.isFinite(group.sample.time) || time >= group.sample.time : !Number.isFinite(group.sample.time))) group.sample = sample;
                         state.pending = sample;
                         state.pendingTime = time;
@@ -86,28 +98,11 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 10, maxSources = 
             remember(last.state, row, last.time);
         },
         finish() {
-            const recent = (a, b) => (b.sample.time || 0) - (a.sample.time || 0) || b.count - a.count;
-            const frequent = (a, b) => b.count - a.count || recent(a, b);
-            const remaining = [...groups.values()];
-            const chosen = [];
-            const perSource = new Map();
-            while (remaining.length && chosen.length < maxExamples) {
-                // Reserve the first slots for the newest and most frequent
-                // errors, then favour sources not yet represented. Multiple
-                // instances of one adapter share the two-example allowance.
-                const rank = chosen.length % 2 === 0 ? recent : frequent;
-                remaining.sort((a, b) => (chosen.length < 2 ? 0 :
-                    (perSource.get(a.sample.source) || 0) - (perSource.get(b.sample.source) || 0)) || rank(a, b));
-                const index = remaining.findIndex(group => (perSource.get(group.sample.source) || 0) < 2);
-                if (index < 0) break;
-                const [group] = remaining.splice(index, 1);
-                chosen.push(group);
-                perSource.set(group.sample.source, (perSource.get(group.sample.source) || 0) + 1);
-            }
+            const all = [...groups.values()].sort((a, b) => (b.sample.time || 0) - (a.sample.time || 0) || b.count - a.count);
             return {
-                examples: chosen.map(({ sample: { source, ...sample }, ...group }) => ({ ...group, ...sample, time: undefined })),
-                omitted: remaining.length,
-                limited: limited || remaining.length > 0,
+                examples: all.slice(0, maxExamples).map(({ sample, ...group }) => ({ ...group, ...sample, time: undefined })),
+                omitted: Math.max(0, all.length - maxExamples),
+                limited: limited || all.length > maxExamples,
             };
         },
     };

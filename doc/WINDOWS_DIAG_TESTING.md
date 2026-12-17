@@ -132,7 +132,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17.4`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17.5`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -200,14 +200,14 @@ datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen inner
 bleiben erhalten. Speicherlimits für Deduplizierung und Ereignisse werden bei Erreichen angezeigt.
 Compact-Instanzstarts ohne eigenen Prozess sind keine Prozessstartmeldungen.
 
-Die Vollausgabe enthält zusätzlich bis zu zehn unterschiedliche Fehlermeldungen aus den bereits
-analysierten Logstichproben. Wiederholungen derselben Meldung werden instanzübergreifend gruppiert,
-mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt. Zuerst erscheint der jüngste,
-danach der häufigste Fehler. Weitere Plätze bevorzugen bisher weniger vertretene Adaptertypen,
-abwechselnd nach Aktualität und Häufigkeit. Je Adaptertyp werden über alle Instanzen höchstens
-zwei Beispiele gezeigt; insgesamt höchstens zehn. Auch Host-Meldungen erhalten eine eigene Kategorie.
-Die Anzahl gespeicherter, aber nicht angezeigter Fehlergruppen wird genannt. Die Fehlerzähler
-bleiben von dieser Auswahl unberührt.
+Die Vollausgabe enthält zusätzlich bis zu zwanzig unterschiedliche Fehlermeldungen aus den letzten
+24 Stunden vor Beginn der Loganalyse. Wiederholungen derselben Meldung werden instanzübergreifend
+gruppiert und mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt, neueste Gruppe
+zuerst. Auch die Häufigkeiten dieser Beispiele beziehen sich auf das 24-Stunden-Fenster. Fehler ohne
+auswertbaren Zeitstempel oder mit zukünftigem Zeitstempel werden nicht als Beispiele ausgewählt.
+Sind keine aktuellen Fehler enthalten, wird das ausdrücklich angezeigt; ältere Beispiele rücken
+nicht nach. Die Anzahl gespeicherter, aber nicht angezeigter Fehlergruppen wird genannt.
+Die Gesamtzähler bleiben über den gesamten analysierten Zeitraum erhalten.
 Für die Gruppierung wird der Absender mit PID entfernt; unterschiedliche Zahlen oder Pfade innerhalb
 einer Fehlermeldung bleiben unterscheidbar. Höchstens fünf betroffene Instanzen werden je Gruppe genannt.
 
@@ -217,12 +217,20 @@ Paket vor einer pauschalen Plugin-Fehlermeldung sichtbar werden. Unpräfixierte 
 direkt an die vorhergehende Meldung angehängt. Kontext wird nicht über Dateigrenzen oder bekannte
 Prozesswechsel hinweg übernommen und ist kein Beweis für einen ursächlichen Zusammenhang.
 
-Die Auswahl speichert höchstens 1000 Fehlergruppen und 256 Kontextquellen je Datei; jede ausgegebene
+Die Auswahl speichert höchstens 1000 Fehlergruppen und 256 Kontextquellen je Datei. Eine neue
+Fehlergruppe jenseits der Speichergrenze verdrängt bei neuerem Auftreten die älteste gespeicherte
+Gruppe. Häufigkeiten können an dieser Grenze unvollständig sein; die Begrenzung wird angezeigt. Jede
 Zeile ist auf 1000 Zeichen begrenzt. Erreichte Grenzen werden angezeigt. Die bestehende Maskierung
 wird vor dem Kürzen angewendet, damit auch lange Zeilen keine angeschnittenen unmaskierten IP-Adressen
 enthalten. `--unmask` gilt weiterhin. Die Zusammenfassung erhält keine Fehlertexte. Die bisherigen
 Fehler-/Warnungszähler bleiben unverändert; separat protokollierte Stackzeilen können darin weiterhin
 mitzählen, während sie im Beispiel als Kontext erscheinen.
+
+Die letzten 25 Logzeilen werden anhand ihrer Zeitstempel über alle analysierten Dateien einschließlich
+gzip-Archiven zusammengestellt und chronologisch ausgegeben. Ein kurzes aktuelles Log wird damit aus
+vorherigen Dateien ergänzt. Die vorhandene Überlappungserkennung vermeidet doppelte Einträge;
+zugehörige Folgezeilen bleiben erhalten. Es gelten weiterhin die ausgewiesenen Stichproben- und
+Lesegrenzen der Loganalyse. Dieser Abschnitt ist unabhängig vom 24-Stunden-Fenster der Fehlerbeispiele.
 
 Vom Controller ausdrücklich gemeldete Restart-Loops und zeitliche Auffälligkeiten werden getrennt
 angezeigt. Die Heuristik sucht mindestens fünf Starts derselben Instanz auf demselben Host innerhalb

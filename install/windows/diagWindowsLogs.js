@@ -78,7 +78,7 @@ async function readLog(file, maxBytes) {
     return { content, truncated };
 }
 
-async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow } = {}) {
+async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow, errorSince = -Infinity, errorUntil = Infinity } = {}) {
     const result = {
         errors: 0, warnings: 0, starts: 0, restarts: 0, truncated: 0, nulFiles: 0,
         analysed: 0, skipped: [], controllerVersion: null, duplicates: 0, dedupLimited: false,
@@ -86,7 +86,8 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow 
         processIds: new Map(), byInstance: new Map(), startsByInstance: new Map(), loopsByInstance: new Map(),
     };
     const seen = new Map();
-    const errorExamples = createErrorExamples({ transformRow: maskRow });
+    const errorExamples = createErrorExamples({ transformRow: maskRow, since: errorSince, until: errorUntil });
+    const tailEntries = [];
     const pidTimes = new Map();
     const addEvent = event => {
         if (result.events.length < 250000) result.events.push(event); else result.eventLimitReached = true;
@@ -105,9 +106,17 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow 
         if (content.includes('\0')) result.nulFiles++;
         content = content.replace(/\0/g, '').replace(/\x1b\[[0-9;]*m/g, '');
         errorExamples.startFile(path.basename(file));
+        let tailEntry = null;
         for (const row of content.split(/\r?\n/)) {
             const parsed = /^(?:(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?))?\s*)?\s*-\s*(silly|debug|info|warn|warning|error):\s+(.+)$/i.exec(row);
-            if (!parsed) { errorExamples.addContinuation(row); continue; }
+            if (!parsed) {
+                errorExamples.addContinuation(row);
+                if (tailEntry && row.trim()) {
+                    tailEntry.after.push(row);
+                    if (tailEntry.after.length > 25) tailEntry.after.shift();
+                }
+                continue;
+            }
             const timestamp = parsed[1] ? `${parsed[1]} ${parsed[2] || '00:00:00'}` : null;
             const time = timestamp ? Date.parse(timestamp.replace(' ', 'T')) : NaN;
             let duplicate = false;
@@ -132,7 +141,14 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow 
                 if (duplicate) result.duplicates++;
             }
             errorExamples.addEntry({ row, severity: parsed[3], message: parsed[4], time, timestamp, duplicate });
+            tailEntry = null;
             if (duplicate) continue;
+            if (Number.isFinite(time)) {
+                tailEntry = { row, time, after: [] };
+                tailEntries.push(tailEntry);
+                tailEntries.sort((a, b) => a.time - b.time);
+                if (tailEntries.length > 25) tailEntries.shift();
+            }
             const message = parsed[4];
             const host = /^host\.([^\s]+)\s+(.+)$/i.exec(message);
             const controllerStart = host && /^iobroker\.js-controller version\s+([^\s]+)\s+js-controller starting\b/i.exec(host[2]);
@@ -173,6 +189,7 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow 
     result.errorExamples = examples.examples;
     result.errorExamplesOmitted = examples.omitted;
     result.errorExamplesLimited = examples.limited;
+    result.tailLines = tailEntries.flatMap(entry => [entry.row, ...entry.after]).slice(-25);
     return result;
 }
 

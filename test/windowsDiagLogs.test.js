@@ -224,13 +224,14 @@ test('error excerpts bound groups, output, context and line length without chang
     assert.equal(result.examples.length,1);
     assert.equal(result.examples[0].count,1);
     assert.equal(result.limited,true);
+    assert.equal(result.examples[0].timestamp, '4');
     assert.ok(result.examples[0].error.length<=56);
     const dir=fixture(t), file=path.join(dir,'iobroker.current.log');
     fs.writeFileSync(file,'2026-12-06 12:00:00.000 - info: web.0 (1) normal');
     assert.deepEqual((await analyseLogs([file])).errorExamples,[]);
 });
 
-test('error selection preserves recent rare causes and frequent errors without one adapter dominating', () => {
+test('error groups are ordered newest first regardless of frequency, source or input order', () => {
     const collect = reverse => {
         const collector = createErrorExamples();
         const entries = [];
@@ -249,20 +250,60 @@ test('error selection preserves recent rare causes and frequent errors without o
     for (const reverse of [false, true]) {
         const result = collect(reverse);
         assert.match(result.examples[0].error, /Sentry module missing/);
-        assert.equal(result.examples[1].count, 30);
-        assert.equal(result.examples.filter(example => example.instances.some(instance => instance.startsWith('web.'))).length, 2);
+        assert.equal(result.examples[1].count, 1);
+        assert.equal(result.examples.filter(example => example.instances.some(instance => instance.startsWith('web.'))).length, 12);
         assert.ok(result.examples.some(example => example.instances.includes('iot.0')));
         assert.ok(result.examples.some(example => example.instances.includes('hue.0')));
         assert.ok(result.examples.some(example => example.instances.includes('alexa2.0')));
-        assert.equal(result.examples.length, 6);
-        assert.equal(result.omitted, 10);
-        assert.equal(result.limited, true);
+        assert.equal(result.examples.length, 16);
+        assert.equal(result.omitted, 0);
+        assert.equal(result.limited, false);
     }
     const collector = createErrorExamples();
     collector.startFile('many-adapters.log');
-    for (let n = 0; n < 15; n++) collector.addEntry({row:`failure ${n}`,severity:'error',message:`adapter${n}.0 failure ${n}`,time:n,timestamp:String(n)});
-    assert.equal(collector.finish().examples.length, 10);
+    for (let n = 0; n < 25; n++) collector.addEntry({row:`failure ${n}`,severity:'error',message:`adapter${n}.0 failure ${n}`,time:n,timestamp:String(n)});
+    assert.equal(collector.finish().examples.length, 20);
     assert.equal(collector.finish().omitted, 5);
+});
+
+test('24-hour error examples exclude stale, future and undated errors without altering totals', async t => {
+    const dir = fixture(t), file = path.join(dir, 'iobroker.current.log');
+    const end = Date.parse('2026-12-17T20:00:00');
+    const start = end - 24 * 60 * 60 * 1000;
+    fs.writeFileSync(file, [
+        '2026-12-16 19:59:59.999 - error: web.0 (1) repeated failure',
+        '2026-12-16 20:00:00.000 - warn: web.0 (1) nearby cause',
+        '2026-12-16 20:00:00.000 - error: web.0 (1) repeated failure',
+        '2026-12-17 20:00:00.000 - error: web.0 (1) newest failure',
+        '2026-12-17 20:00:00.001 - error: web.0 (1) future failure',
+        ' - error: web.0 (1) undated failure',
+    ].join('\n'));
+    const result = await analyseLogs([file], undefined, { errorSince: start, errorUntil: end });
+    assert.equal(result.errors, 5);
+    assert.equal(result.errorExamples.length, 2);
+    assert.match(result.errorExamples[0].error, /newest failure/);
+    assert.equal(result.errorExamples[1].count, 1);
+    assert.ok(result.errorExamples[1].before.some(row => row.includes('nearby cause')));
+    const empty = await analyseLogs([file], undefined, { errorSince: end + 1, errorUntil: end + 2 });
+    assert.equal(empty.errors, 5);
+    assert.equal(empty.errorExamples.length, 1);
+    assert.deepEqual((await analyseLogs([file], undefined, {errorSince:end+2,errorUntil:end+3})).errorExamples, []);
+});
+
+test('last 25 log lines span rotated and gzip files, exclude overlaps and retain final lines and stacks', async t => {
+    const dir = fixture(t);
+    const rows = Array.from({length:30}, (_, n) => `2026-12-17 12:00:${String(n).padStart(2,'0')}.000 - info: web.0 (1) entry ${n}`);
+    const old = path.join(dir,'iobroker.2026-12-16.log.gz');
+    const copy = path.join(dir,'iobroker.2026-12-16.log');
+    const current = path.join(dir,'iobroker.current.log');
+    fs.writeFileSync(old, gzipSync(rows.slice(0,28).join('\n')));
+    fs.writeFileSync(copy, rows.slice(0,28).join('\n'));
+    fs.writeFileSync(current, [...rows.slice(28),'    at final (file.js:1:1)'].join('\n'));
+    for (const files of [[current,old,copy],[copy,old,current]]) {
+        const result = await analyseLogs(files);
+        assert.deepEqual(result.tailLines,[...rows.slice(6),'    at final (file.js:1:1)']);
+        assert.equal(result.duplicates,28);
+    }
 });
 
 test('error examples transform complete rows before truncation, preserving address masking', () => {
