@@ -72,6 +72,7 @@ require('node:child_process').spawnSync = (command, args, options) => {
         }
         if (script.includes('Get-Service -ErrorAction')) return ok(JSON.stringify({Name:'ioBroker',State:process.env.IOB_DIAG_FIXTURE_SERVICE_STOPPED ? 'Stopped' : 'Running',StartMode:'Automatic'}));
         if (script.includes('Win32_Service')) return ok(JSON.stringify({ProcessId:3548,PathName:path.join(process.cwd(),'daemon/iobroker.exe')}));
+        if (script.includes('Win32_Process') && process.env.IOB_DIAG_FIXTURE_NO_PROCESSES) return ok('[]');
         if (script.includes('Win32_Process')) return ok(JSON.stringify([
             {ProcessId:3548,Name:'iobroker.exe',CommandLine:path.join(process.cwd(),'daemon/iobroker.exe'),WorkingSetSize:28730982},
             {ProcessId:5108,ParentProcessId:3548,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'controller.js')+'"',WorkingSetSize:620547277},
@@ -330,6 +331,12 @@ function New-Object {
     assert.match(unavailable.stdout, /npm dependency problems\s*: unavailable/);
 
     for (const options of [[], ['--summary']]) {
+        const stoppedEmpty = execute(options, { IOB_DIAG_FIXTURE_STOPPED: '1', IOB_DIAG_FIXTURE_NO_PROCESSES: '1' });
+        assert.equal(stoppedEmpty.status, 0, stoppedEmpty.stderr);
+        assert.match(stoppedEmpty.stdout, /Process assignment\s*: controller stopped; no processes assigned/);
+        const unknownEmpty = execute(options, { IOB_DIAG_FIXTURE_STATUS: 'timeout', IOB_DIAG_FIXTURE_NO_PROCESSES: '1' });
+        assert.equal(unknownEmpty.status, 0, unknownEmpty.stderr);
+        assert.match(unknownEmpty.stdout, /Process assignment\s*: incomplete \/ unavailable/);
         const stopped = execute(options, { IOB_DIAG_FIXTURE_STOPPED: '1' });
         assert.equal(stopped.status, 0, stopped.stderr);
         assert.match(stopped.stdout, /js-controller running\s*: not running/);

@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-17.1';
+const VERSION = '2026-12-17.2';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -784,6 +784,9 @@ async function main() {
     progress(11, l('Reading ioBroker process information', 'ioBroker-Prozessinformationen werden gelesen'));
     const processMemory = getIobProcessMemory(service);
     const iobProcesses = processMemory.processes;
+    const processAssignmentDescription = status === 'stopped' && !iobProcesses.length
+        ? l('controller stopped; no processes assigned', 'Controller gestoppt; keine Prozesse zugeordnet')
+        : processMemory.complete ? l('controller identified; snapshot', 'Controller erkannt; Momentaufnahme') : l('incomplete / unavailable', 'unvollständig / nicht verfügbar');
     const iobProcessMemoryTotal = iobProcesses.reduce((total, processInfo) => total + Number(processInfo.WorkingSet64 || 0), 0);
 
     function collectWarnings() {
@@ -965,7 +968,7 @@ async function main() {
             ? `${pagefileUsage.reduce((sum, item) => sum + Number(item.CurrentUsage || 0), 0)} MiB / ${pagefileUsage.reduce((sum, item) => sum + Number(item.AllocatedBaseSize || 0), 0)} MiB`
             : pagefileDescription(pagefiles, german));
         line(l('Pagefile management', 'Auslagerungsdatei-Verwaltung'), pagefileDescription(pagefiles, german));
-        line(l('Process assignment', 'Prozesszuordnung'), processMemory.complete ? l('controller identified; snapshot', 'Controller erkannt; Momentaufnahme') : l('incomplete / unavailable', 'unvollständig / nicht verfügbar'));
+        line(l('Process assignment', 'Prozesszuordnung'), processAssignmentDescription);
         line('Node.js', nodeVersion);
         line(l('Recommended Node.js', 'Empfohlenes Node.js'), versions.nodeJsRecommended || l('unknown', 'unbekannt'));
         line('npm / npx', `${npmResult.stdout || 'not found'} / ${npxResult.stdout || 'not found'}`);
@@ -1117,7 +1120,7 @@ async function main() {
     } else {
         console.log(l('No running ioBroker processes could be assigned.', 'Es konnten keine laufenden ioBroker-Prozesse zugeordnet werden.'));
     }
-    line(l('Process assignment', 'Prozesszuordnung'), processMemory.complete ? l('controller identified; snapshot', 'Controller erkannt; Momentaufnahme') : l('incomplete / unavailable', 'unvollständig / nicht verfügbar'));
+    line(l('Process assignment', 'Prozesszuordnung'), processAssignmentDescription);
     const pagefileUsage = asArray(pagefiles.Usage);
     line(l('Pagefile management', 'Auslagerungsdatei-Verwaltung'), pagefileDescription(pagefiles, german));
     if (pagefileUsage.length) {
