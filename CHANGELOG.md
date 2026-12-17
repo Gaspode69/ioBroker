@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-17.1 ignores PID 0 reported by stopped services when identifying the wrapper, preventing Windows system processes from being included in ioBroker memory usage
 * Windows diagnostics 2026-12-17 shows bounded representative log errors with nearby same-process context and stack lines, groups repeated messages across instances and masks complete rows before truncating them
 * Windows diagnostics 2026-12-15 adds bounded dependency-branch and declared peer/dependency requirement excerpts for npm problems using local offline npm long JSON; full manifests, registry URLs and non-version specifications are omitted from the excerpt
 * Windows diagnostics 2026-12-14.4 preserves cache query failure categories with bounded 30-second queries, groups packages affected by unavailable repository data and identifies helper processes by executable name and adapter/controller ancestry without printing command lines

@@ -46,7 +46,10 @@ function selectIobProcesses(snapshot, service, root, diagnosticPid) {
             }
         }
     }
-    const serviceProcess = all.get(Number(service?.ProcessId));
+    // A stopped Windows service reports PID 0. This is not a wrapper PID:
+    // resolving it would select the idle process and its system descendants.
+    const servicePid = Number(service?.ProcessId);
+    const serviceProcess = Number.isInteger(servicePid) && servicePid > 0 ? all.get(servicePid) : null;
     const wrapper = serviceProcess && belongsToRoot(service.PathName, root) &&
         (!serviceProcess.ExecutablePath || belongsToRoot(serviceProcess.ExecutablePath, root)) ? serviceProcess : null;
     if (wrapper) selected.set(Number(wrapper.ProcessId), { ...wrapper, Label: 'Windows service wrapper' });

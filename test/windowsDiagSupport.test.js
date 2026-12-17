@@ -39,6 +39,30 @@ test('assigns wrapper, controller 7/8, adapters and children exactly once across
     }
 });
 
+test('stopped services never assign PID zero or its system descendants to ioBroker', () => {
+    const snapshot = [
+        processInfo(0, 0, null, { Name: 'System Idle Process', ExecutablePath: null }),
+        processInfo(4, 0, null, { Name: 'System' }),
+        processInfo(936, 4, null, { Name: 'smss.exe' }),
+        processInfo(80, 4, 'node C:/second/controller.js'),
+    ];
+    for (const ProcessId of [0, '0', null, undefined]) {
+        const service = { ProcessId, PathName: 'C:/ioBroker/daemon/service.exe' };
+        const stopped = selectIobProcesses(snapshot, service, 'C:/ioBroker', 999);
+        assert.deepEqual(stopped.processes, []);
+        assert.equal(stopped.complete, false);
+
+        const manual = selectIobProcesses([
+            ...snapshot,
+            processInfo(20, 4, 'node C:/ioBroker/controller.js'),
+            processInfo(30, 20, 'node C:/ioBroker/node_modules/iobroker.web/main.js --instance 0'),
+        ], service, 'C:/ioBroker', 999);
+        assert.deepEqual(manual.processes.map(p => p.Id), [20, 30]);
+        assert.equal(manual.processes.reduce((sum, p) => sum + p.WorkingSet64, 0), 2048);
+        assert.equal(manual.complete, true);
+    }
+});
+
 test('recognizes manual starts, Unicode roots and incomplete process access', () => {
     const root = 'C:/Haus mit Umlaut/Größe';
     const result = selectIobProcesses([
