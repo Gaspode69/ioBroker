@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-18.2 masks data literals in recognized SQL statements regardless of datapoint, including values repeated in MySQL duplicate-entry errors; --unmask retains the complete output
 * Windows diagnostics 2026-12-18.1 groups controller-forwarded stack lines with their error context and masks recognized location coordinates, SQL location values and Google shared-location user IDs unless --unmask is used
 * Windows diagnostics 2026-12-18 includes all stored error groups seen in the last 24 hours and supplements older groups to at least 20 when available, newest first; occurrence counts cover the full analysed period
 * Windows diagnostics 2026-12-17.5 shows the newest 20 grouped error examples from the preceding 24 hours and collects the last 25 timestamped log lines across analysed files, including gzip archives and overlap deduplication

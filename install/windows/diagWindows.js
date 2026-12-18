@@ -14,7 +14,7 @@ const { analyseNpmTree } = require('./diagWindowsNpm');
 const { maskLocationData } = require('./diagWindowsPrivacy');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-18.1';
+const VERSION = '2026-12-18.2';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -1016,8 +1016,8 @@ async function main() {
         : 'The complete output can be copied into a support request.');
     if (!unmasked) {
         console.log(german
-            ? 'IP-/MAC-Adressen, erkannte Standortwerte und Google-Standort-Nutzerkennungen werden maskiert. Fuer Klartext: iob diag --unmask'
-            : 'IP/MAC addresses, recognized location values and Google location user IDs are masked. For plain text: iob diag --unmask');
+            ? 'IP-/MAC-Adressen, SQL-Datenwerte, erkannte Standortwerte und Google-Standort-Nutzerkennungen werden maskiert. Fuer Klartext: iob diag --unmask'
+            : 'IP/MAC addresses, SQL data values, recognized location values and Google location user IDs are masked. For plain text: iob diag --unmask');
     }
     console.log('\n```text');
     line('diag version', VERSION);

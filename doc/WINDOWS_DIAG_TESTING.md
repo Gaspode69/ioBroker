@@ -38,7 +38,7 @@ Die wichtigsten Dateien sind:
 - [`install/windows/diagWindows.js`](../install/windows/diagWindows.js): Hauptprogramm und Windows-Abfragen
 - [`install/windows/diagWindowsLogs.js`](../install/windows/diagWindowsLogs.js): begrenzte Analyse der ioBroker-Logs
 - [`install/windows/diagWindowsLogExamples.js`](../install/windows/diagWindowsLogExamples.js): Auswahl repräsentativer Fehler mit kurzem Kontext
-- [`install/windows/diagWindowsPrivacy.js`](../install/windows/diagWindowsPrivacy.js): gezielte Maskierung erkannter Standortdaten und Google-Standort-Nutzerkennungen
+- [`install/windows/diagWindowsPrivacy.js`](../install/windows/diagWindowsPrivacy.js): Maskierung von SQL-Datenwerten, erkannten Standortdaten und Google-Standort-Nutzerkennungen
 - [`install/windows/diagWindowsSupport.js`](../install/windows/diagWindowsSupport.js): Zuordnung aktueller Prozesse, Pagefile-Darstellung und Cache-Auswertung
 - [`install/windows/diagWindowsNpm.js`](../install/windows/diagWindowsNpm.js): gezielte Auswertung problematischer npm-Abhängigkeitszweige
 - [`lib-npx/installSetup.js`](../lib-npx/installSetup.js): spätere Einbindung des Befehls `iob diag`
@@ -133,7 +133,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.1`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.2`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -233,9 +233,14 @@ Fehler-/Warnungszähler bleiben unverändert; separat protokollierte Stackzeilen
 mitzählen, während sie im Beispiel als Kontext erscheinen.
 
 Zusätzlich zu IP-/MAC-Adressen werden erkannte numerische Standortwerte hinter `lat`, `latitude`,
-`lon`, `long` und `longitude` in JSON-/Zuweisungsform maskiert. Bei SQL-INSERT-Fehlern für solche
-Standortdatenpunkte werden die Werte aller Tupel maskiert, während IDs und Zeitstempel erhalten
-bleiben. Nutzerkennungen unter `google-sharedlocations2.<Instanz>.users` werden ebenfalls ersetzt.
+`lon`, `long` und `longitude` in JSON-/Zuweisungsform maskiert. In erkannten SQL-Statements
+(`INSERT`, `REPLACE`, `UPDATE`, `DELETE`, `SELECT`) werden Datenliterale unabhängig vom
+Datenpunkt durch `<SQLValue>` ersetzt: Texte, Zahlen einschließlich IDs und Zeitstempeln sowie
+Wahrheitswerte und NULL. Tabellen-/Spaltennamen und Statement-Struktur bleiben erkennbar.
+Anführungszeichen, maskierte Anführungszeichen und Semikolons innerhalb von Textwerten werden
+berücksichtigt. Auch wiederholte Werte in MySQL-Meldungen `Duplicate entry ... for key ...` werden
+maskiert; Fehlerart und Schlüsselname bleiben erhalten. Nutzerkennungen unter
+`google-sharedlocations2.<Instanz>.users` werden ebenfalls ersetzt.
 Das gilt sowohl für Fehlerbeispiele als auch für die letzten Logzeilen und wird vor dem Kürzen
 angewendet. Beliebige freie Logtexte können weiterhin persönliche Daten enthalten; die Erkennung
 ist keine vollständige Anonymisierung. `--unmask` zeigt auch diese Werte im Klartext.

@@ -34,7 +34,8 @@ test('diagnostic output reports npm problems, COM devices and loop instances wit
         '2026-12-07 - error: zigbee.0 (123) failed at 192.168.1.23',
         '2026-12-07 - error: host.test instance system.adapter.zigbee.0 restart loop detected',
         `2026-12-07 - info: mqtt.0 endpoints ${ipv6Addresses.join(' ')} http://[2001:db8::beef]:8081/path 2001:db8::99. loopback ::1 unspecified ::`,
-        '2026-12-07 - error: sql.0 (456) Cannot insert INSERT INTO `iobroker`.ts_number (id, ts, val, ack, _from, q) VALUES (379, 1797521615166, 49.4599289, 1, 25, 0);: Error: Duplicate entry (id: google-sharedlocations2.0.users.103322026339071596988.lat)',
+        '2026-12-07 - error: sql.0 (456) Cannot insert INSERT INTO `iobroker`.ts_number (id, ts, val, ack, _from, q) VALUES (379, 1797521615166, 12.3456789, 1, 25, 0);: Error: Duplicate entry (id: google-sharedlocations2.0.users.111111111111111111111.lat)',
+        '2026-12-07 - error: sql.0 (456) Cannot insert INSERT INTO `iobroker`.ts_string (id, ts, val) VALUES (42, 1797521615166, \'private SQL text; name\');: Error: Duplicate entry \'private SQL text; name\' for key \'PRIMARY\' (id: userdata.message)',
         '',
     ].join('\n').replace(/2026-12-0[67](?: 12:\d{2}:\d{2}\.\d{3})?/g, value => {
         const offset = Date.parse(value.replace(' ', 'T')) - Date.parse('2026-12-06T12:00:00');
@@ -230,11 +231,14 @@ function New-Object {
     assert.match(full.stdout, /Pagefile management\s*: Automatic \(Windows\)/);
     assert.match(full.stdout, /0 MiB used \/ 1280 MiB allocated/);
     assert.match(full.stdout, /192\.168\.1\.xxx/);
-    assert.doesNotMatch(full.stdout, /49\.4599289|103322026339071596988/);
-    assert.match(full.stdout, /1797521615166, <Location>/);
+    assert.doesNotMatch(full.stdout, /12\.3456789|111111111111111111111/);
+    assert.doesNotMatch(full.stdout, /1797521615166/);
+    assert.doesNotMatch(full.stdout, /private SQL text/);
+    assert.match(full.stdout, /Duplicate entry '<SQLValue>' for key 'PRIMARY'/);
+    assert.match(full.stdout, /VALUES \(<SQLValue>, <SQLValue>, <SQLValue>/);
     assert.match(full.stdout, /google-sharedlocations2\.0\.users\.<GoogleUser>\.lat/);
     const tail = full.stdout.split('*** LAST 25 LOG LINES ***')[1];
-    assert.match(tail, /<Location>/);
+    assert.match(tail, /<SQLValue>/);
     assert.match(tail, /<GoogleUser>/);
     assert.doesNotMatch(full.stdout, /192\.168\.1\.23/);
     for (const address of [...ipv6Addresses, '2001:db8::beef', '2001:db8::99']) assert.ok(!full.stdout.includes(address), address);
@@ -299,8 +303,9 @@ function New-Object {
     const unmasked = execute(['--unmask']);
     assert.equal(unmasked.status, 0, unmasked.stderr);
     assert.match(unmasked.stdout, /192\.168\.1\.23/);
-    assert.match(unmasked.stdout, /49\.4599289/);
-    assert.match(unmasked.stdout, /103322026339071596988/);
+    assert.match(unmasked.stdout, /private SQL text; name/);
+    assert.match(unmasked.stdout, /12\.3456789/);
+    assert.match(unmasked.stdout, /111111111111111111111/);
     for (const address of ipv6Addresses) assert.ok(unmasked.stdout.includes(address), address);
 
     const oldHost = execute([], { IOB_DIAG_FIXTURE_HOST_OLD: '1' });
