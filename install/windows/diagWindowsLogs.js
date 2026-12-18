@@ -83,7 +83,7 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow,
         errors: 0, warnings: 0, starts: 0, restarts: 0, truncated: 0, nulFiles: 0,
         analysed: 0, skipped: [], controllerVersion: null, duplicates: 0, dedupLimited: false,
         firstTime: null, lastTime: null, events: [], eventLimitReached: false, rapidStarts: new Map(),
-        processIds: new Map(), byInstance: new Map(), startsByInstance: new Map(), loopsByInstance: new Map(),
+        processIds: new Map(), processEvidence: new Map(), byInstance: new Map(), startsByInstance: new Map(), loopsByInstance: new Map(),
     };
     const seen = new Map();
     const errorExamples = createErrorExamples({ transformRow: maskRow, since: errorSince, until: errorUntil });
@@ -157,6 +157,7 @@ async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow,
             const processMatch = /^([a-z][a-z0-9_-]*\.\d+) \((\d+)\)/i.exec(message);
             if (processMatch && Number.isFinite(time) && time >= (pidTimes.get(processMatch[1]) ?? -Infinity)) {
                 result.processIds.set(processMatch[1], Number(processMatch[2]));
+                result.processEvidence.set(processMatch[1], { pid: Number(processMatch[2]), time });
                 pidTimes.set(processMatch[1], time);
             }
             const entry = /\s-\s(error|warn(?:ing)?):\s+(.+)/i.exec(row);

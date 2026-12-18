@@ -153,7 +153,9 @@ test('PID evidence uses event timestamps instead of file ordering', async t => {
     const newer=path.join(dir,'new.log'), older=path.join(dir,'old.log');
     fs.writeFileSync(newer,'2026-12-10 12:00:00.000 - info: web.0 (999) running\n');
     fs.writeFileSync(older,'2026-12-09 12:00:00.000 - info: web.0 (888) old\n');
-    assert.equal((await analyseLogs([newer,older])).processIds.get('web.0'),999);
+    const result = await analyseLogs([newer,older]);
+    assert.equal(result.processIds.get('web.0'),999);
+    assert.deepEqual(result.processEvidence.get('web.0'), {pid:999,time:Date.parse('2026-12-10T12:00:00.000')});
 });
 
 test('historical error examples include same-process warnings and stack lines amid interleaved adapters', async t => {

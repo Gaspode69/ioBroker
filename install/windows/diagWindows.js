@@ -14,7 +14,7 @@ const { analyseNpmTree } = require('./diagWindowsNpm');
 const { maskLocationData } = require('./diagWindowsPrivacy');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-18.2';
+const VERSION = '2026-12-18.3';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -637,10 +637,10 @@ function getHistoryStats() {
     };
 }
 
-function getIobProcessMemory(service) {
+function getIobProcessMemory(service, processEvidence) {
     const snapshot = powershellJson('Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,WorkingSetSize,@{n="CreationDate";e={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString("o")}}}', null, 15000);
     if (snapshot == null) return { processes: [], complete: false };
-    return selectIobProcesses(asArray(snapshot), service.details, rootDir, process.pid);
+    return selectIobProcesses(asArray(snapshot), service.details, rootDir, process.pid, processEvidence);
 }
 
 function getLogFiles() {
@@ -767,7 +767,7 @@ async function main() {
     const stateCount = statesResult.ok ? statesResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
 
     progress(11, l('Reading ioBroker process information', 'ioBroker-Prozessinformationen werden gelesen'));
-    const processMemory = getIobProcessMemory(service);
+    const processMemory = getIobProcessMemory(service, logAnalysis.processEvidence);
     const iobProcesses = processMemory.processes;
     const processAssignmentDescription = status === 'stopped' && !iobProcesses.length
         ? l('controller stopped; no processes assigned', 'Controller gestoppt; keine Prozesse zugeordnet')

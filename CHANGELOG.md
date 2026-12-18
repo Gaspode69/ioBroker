@@ -1,5 +1,6 @@
 # Changelog for Windows-Installer-NPX
 ## **WORK IN PROGRESS**
+* Windows diagnostics 2026-12-18.3 recognizes additional adapter invocation forms and labels already-owned generic Node processes from unambiguous log PID evidence after their creation time, including helper ancestry, without changing memory ownership
 * Windows diagnostics 2026-12-18.2 masks data literals in recognized SQL statements regardless of datapoint, including values repeated in MySQL duplicate-entry errors; --unmask retains the complete output
 * Windows diagnostics 2026-12-18.1 groups controller-forwarded stack lines with their error context and masks recognized location coordinates, SQL location values and Google shared-location user IDs unless --unmask is used
 * Windows diagnostics 2026-12-18 includes all stored error groups seen in the last 24 hours and supplements older groups to at least 20 when available, newest first; occurrence counts cover the full analysed period

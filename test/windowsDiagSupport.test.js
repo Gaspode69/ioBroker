@@ -39,6 +39,76 @@ test('assigns wrapper, controller 7/8, adapters and children exactly once across
     }
 });
 
+test('adapter labels use the executed script with quoted, equals and legacy instance arguments', () => {
+    for (const [script, args] of [
+        ['build/main.js', '--instance 2'],
+        ['build/main.cjs', '"--instance" "2"'],
+        ['dist/main.mjs', '--instance=2'],
+        ['main.js', '"2" --loglevel info'],
+    ]) {
+        const result = selectIobProcesses([
+            processInfo(20,1,'node C:/ioBroker/controller.js'),
+            processInfo(30,20,`node --require C:/ioBroker/loader.js "C:/ioBroker/node_modules/iobroker.sample-adapter/${script}" ${args}`),
+            processInfo(40,30,'helper.exe',{Name:'helper.exe'}),
+            processInfo(50,20,'node C:/ioBroker/helper.js C:/ioBroker/node_modules/iobroker.wrong/main.js --instance 9'),
+        ], null, 'C:/ioBroker', 999);
+        assert.equal(result.processes.find(p=>p.Id===30).Label,'sample-adapter.2');
+        assert.equal(result.processes.find(p=>p.Id===40).Owner,'sample-adapter.2');
+        assert.equal(result.processes.find(p=>p.Id===50).Label,'ioBroker process');
+        assert.equal(result.processes.reduce((sum,p)=>sum+p.WorkingSet64,0),4096);
+    }
+});
+
+test('recent log PID evidence labels only owned node processes and updates child ancestry without double counting', () => {
+    const snapshot = [
+        processInfo(20,1,'node C:/ioBroker/controller.js'),
+        processInfo(30,20,'io.sample-adapter.2'),
+        processInfo(40,30,'conhost.exe',{Name:'conhost.exe'}),
+        processInfo(50,1,'node C:/second/controller.js'),
+        processInfo(60,20,'node C:/ioBroker/node_modules/iobroker.web/main.js --instance 0'),
+        processInfo(70,20,'helper.exe',{Name:'helper.exe'}),
+    ];
+    const observed = Date.parse('2026-12-13T10:01:00Z');
+    const evidence = new Map([
+        ['sample-adapter.2',{pid:30,time:observed}],
+        ['other.0',{pid:50,time:observed}],
+        ['wrong.0',{pid:60,time:observed}],
+        ['fake.0',{pid:70,time:observed}],
+    ]);
+    const result = selectIobProcesses(snapshot,null,'C:/ioBroker',999,evidence,observed+1);
+    assert.equal(result.processes.find(p=>p.Id===30).Label,'sample-adapter.2');
+    assert.equal(result.processes.find(p=>p.Id===40).Owner,'sample-adapter.2');
+    assert.ok(!result.processes.some(p=>p.Id===50));
+    assert.equal(result.processes.find(p=>p.Id===60).Label,'web.0');
+    assert.equal(result.processes.find(p=>p.Id===70).Label,'ioBroker child process');
+    assert.equal(result.processes.reduce((sum,p)=>sum+p.WorkingSet64,0),5120);
+});
+
+test('stale, ambiguous, future and script-conflicting log evidence cannot relabel a generic process', () => {
+    const created = Date.parse('2026-12-13T10:00:00Z');
+    const now = created+60000;
+    for (const [command, creation, evidence] of [
+        ['io.sample.0', '2026-12-13T10:00:00Z', [['sample.0',{pid:30,time:created-1}]]],
+        ['io.sample.0', null, [['sample.0',{pid:30,time:created+1}]]],
+        ['io.sample.0', '2026-12-13T10:00:00Z', [['sample.0',{pid:30,time:now+1}]]],
+        ['io.sample.0', '2026-12-13T10:00:00Z', [['sample.0',{pid:30,time:created+1}],['sample.1',{pid:30,time:created+2}]]],
+        ['node C:/ioBroker/node_modules/iobroker.other/worker.js', '2026-12-13T10:00:00Z', [['sample.0',{pid:30,time:created+1}]]],
+    ]) {
+        const result=selectIobProcesses([
+            processInfo(20,1,'node C:/ioBroker/controller.js'),
+            processInfo(30,20,command,{CreationDate:creation}),
+        ],null,'C:/ioBroker',999,new Map(evidence),now);
+        assert.ok(['ioBroker process','ioBroker child process'].includes(result.processes.find(p=>p.Id===30).Label));
+    }
+    const result=selectIobProcesses([
+        processInfo(20,1,'node C:/ioBroker/controller.js'),
+        processInfo(30,20,'io.sample.0'),
+    ],null,'C:/ioBroker',999,new Map([
+        ['old.0',{pid:30,time:created-1}],['sample.0',{pid:30,time:created+1}],
+    ]),now);
+    assert.equal(result.processes.find(p=>p.Id===30).Label,'sample.0');
+});
+
 test('stopped services never assign PID zero or its system descendants to ioBroker', () => {
     const snapshot = [
         processInfo(0, 0, null, { Name: 'System Idle Process', ExecutablePath: null }),

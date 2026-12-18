@@ -133,7 +133,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.2`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.3`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -172,6 +172,15 @@ Kindprozesse. Jede PID zählt nur einmal. Die Working-Set-Summe enthält gemeins
 und ist deshalb kein exklusiver physischer Speicherverbrauch. Fehlende Leserechte oder ein nicht
 erkennbarer Controller werden als unvollständige Prozesszuordnung angezeigt. Die Daten sind eine
 Momentaufnahme; kurzlebige oder vollständig abgekoppelte Prozesse lassen sich nicht immer zuordnen.
+
+Adapternamen werden aus dem tatsächlich gestarteten Skript und seinen Instanzargumenten abgeleitet,
+einschließlich zitierter Optionen, `--instance=<Nummer>` und älterer positionaler Instanzargumente.
+Bei bereits dieser Installation zugeordneten Node-Prozessen mit allgemeiner Bezeichnung kann eine
+eindeutige Adapter-/PID-Meldung aus den analysierten Logs den Namen ergänzen. Die Meldung muss
+nach der aus Windows gelesenen Prozesserstellung und spätestens zur Momentaufnahme liegen.
+Fehlende Erstellungszeiten, widersprüchliche Instanzen oder ein abweichendes bekanntes Adapterskript
+verhindern diese Ergänzung. Logs fügen keine Prozesse zur Speichersumme hinzu. Hilfsprozesse können
+anschließend den ergänzten Adapternamen als Herkunft anzeigen.
 
 Hilfsprozesse werden mit ihrem Programmnamen und, soweit aus dem Prozessbaum erkennbar, dem
 zugehörigen Adapter oder Controller angezeigt, beispielsweise `conhost.exe [web.0]`. Ohne eine

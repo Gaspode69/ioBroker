@@ -84,6 +84,8 @@ require('node:child_process').spawnSync = (command, args, options) => {
             {ProcessId:5108,ParentProcessId:3548,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'controller.js')+'"',WorkingSetSize:620547277},
             {ProcessId:52,ParentProcessId:5108,Name:'node.exe',CommandLine:'node "'+path.join(process.cwd(),'node_modules/iobroker.web/main.js')+'" --instance 0',WorkingSetSize:1024},
             {ProcessId:53,ParentProcessId:52,Name:'conhost.exe',CommandLine:'conhost.exe secret-command-line',WorkingSetSize:1024},
+            {ProcessId:456,ParentProcessId:5108,Name:'node.exe',CommandLine:'io.sql.0',CreationDate:new Date(Date.now()-14*60*60*1000).toISOString(),WorkingSetSize:1024},
+            {ProcessId:457,ParentProcessId:456,Name:'conhost.exe',CommandLine:'conhost.exe',WorkingSetSize:1024},
             {ProcessId:9999,Name:'node.exe',CommandLine:'node C:/other/controller.js',WorkingSetSize:900000000}
         ]));
         if (script.includes('Win32_PageFileUsage')) return ok(JSON.stringify({Configured:['?:\\\\pagefile.sys'],AutomaticManaged:true,ConfiguredAvailable:true,UsageAvailable:true,Usage:[{Name:'C:\\\\pagefile.sys',CurrentUsage:0,AllocatedBaseSize:1280,PeakUsage:0}]}));
@@ -226,6 +228,8 @@ function New-Object {
     assert.match(full.stdout, /Windows service wrapper\s+PID 3548/);
     assert.match(full.stdout, /js-controller\s+PID 5108/);
     assert.match(full.stdout, /conhost\.exe \[web\.0\]\s+PID 53/);
+    assert.match(full.stdout, /sql\.0\s+PID 456/);
+    assert.match(full.stdout, /conhost\.exe \[sql\.0\]\s+PID 457/);
     assert.doesNotMatch(full.stdout, /secret-command-line/);
     assert.doesNotMatch(full.stdout, /PID 9999/);
     assert.match(full.stdout, /Pagefile management\s*: Automatic \(Windows\)/);

@@ -14,15 +14,29 @@ function belongsToRoot(value, root) {
     return false;
 }
 
-function nodeScript(command) {
+function nodeInvocation(command) {
     const tokens = (normalize(command).match(/"[^"]*"|'[^']*'|\S+/g) || []).map(token => token.replace(/^["']|["']$/g, ''));
     // The usual controller/adapter invocation has a script argument. Skip Node
     // preload options so a loader path cannot stand in for the actual script.
     for (let index = 1; index < tokens.length; index++) {
         if (['-r', '--require', '--import', '--loader', '--experimental-loader'].includes(tokens[index])) { index++; continue; }
-        if (!tokens[index].startsWith('-') && /\.[cm]?js$/i.test(tokens[index])) return tokens[index];
+        if (!tokens[index].startsWith('-') && /\.[cm]?js$/i.test(tokens[index])) return { script: tokens[index], args: tokens.slice(index + 1) };
     }
-    return '';
+    return { script: '', args: [] };
+}
+
+const nodeScript = command => nodeInvocation(command).script;
+
+function adapterProcessLabel(item, root) {
+    if (!/^node(?:\.exe)?$/i.test(item.Name || '')) return null;
+    const invocation = nodeInvocation(item.CommandLine);
+    if (!belongsToRoot(invocation.script, root)) return null;
+    const adapter = /\/node_modules\/iobroker\.([a-z0-9_-]+)\//i.exec(invocation.script)?.[1];
+    if (!adapter || adapter === 'js-controller') return null;
+    const args = invocation.args;
+    const flag = args.indexOf('--instance');
+    const instance = flag >= 0 ? args[flag + 1] : args.find(arg => /^--instance=\d+$/.test(arg))?.split('=')[1] ?? args[0];
+    return /^\d+$/.test(instance || '') ? `${adapter}.${instance}` : null;
 }
 
 function controllerScript(script, root) {
@@ -30,7 +44,7 @@ function controllerScript(script, root) {
     return script === `${directory}/controller.js` || script === `${directory}/node_modules/iobroker.js-controller/controller.js`;
 }
 
-function selectIobProcesses(snapshot, service, root, diagnosticPid) {
+function selectIobProcesses(snapshot, service, root, diagnosticPid, processEvidence = new Map(), snapshotTime = Date.now()) {
     const all = new Map(snapshot.map(item => [Number(item.ProcessId), item]));
     const selected = new Map();
     const excluded = new Set([Number(diagnosticPid)]);
@@ -63,9 +77,7 @@ function selectIobProcesses(snapshot, service, root, diagnosticPid) {
         // CLI/diagnostic sessions are maintenance processes, not the running service.
         if (/(?:^|[\/\s"])(?:iobroker|diagwindows|diagwindowslogs)\.js(?:[\s"]|$)/i.test(command)) continue;
         const controller = controllerScript(script, root);
-        const adapter = /\/node_modules\/iobroker\.([a-z0-9_-]+)\//i.exec(command)?.[1];
-        const instance = /(?:^|\s)--instance(?:=|\s+)["']?(\d+)\b/i.exec(command)?.[1];
-        const label = controller ? 'js-controller' : adapter && instance != null ? `${adapter}.${instance}` : 'ioBroker process';
+        const label = controller ? 'js-controller' : adapterProcessLabel(item, root) || 'ioBroker process';
         if (Number(item.ProcessId) !== Number(wrapper?.ProcessId)) selected.set(Number(item.ProcessId), { ...item, Label: label });
     }
     changed = true;
@@ -82,9 +94,25 @@ function selectIobProcesses(snapshot, service, root, diagnosticPid) {
             if ((/\/node_modules\/iobroker\./.test(script) || /[a-z]:\/.*\/controller\.js/i.test(script)) && !belongsToRoot(script, root)) continue;
             const controller = /^node(?:\.exe)?$/i.test(item.Name || '') && (controllerScript(script, root) ||
                 (parent.Label === 'Windows service wrapper' && /^(?:\.\/)?controller\.js$/i.test(script)));
-            selected.set(id, { ...item, Label: controller ? 'js-controller' : 'ioBroker child process' });
+            selected.set(id, { ...item, Label: controller ? 'js-controller' : adapterProcessLabel(item, root) || 'ioBroker child process' });
             changed = true;
         }
+    }
+    // Logs can improve a label, never establish process ownership or add memory.
+    // Reject stale/reused PIDs, ambiguous identities and conflicts with a known
+    // adapter script. Without creation time, keep the generic executable label.
+    for (const [id, item] of selected) {
+        if (!['ioBroker process', 'ioBroker child process'].includes(item.Label) || !/^node(?:\.exe)?$/i.test(item.Name || '')) continue;
+        const created = Date.parse(item.CreationDate);
+        if (!Number.isFinite(created)) continue;
+        const candidates = [...processEvidence].filter(([instance, evidence]) =>
+            /^[a-z][a-z0-9_-]*\.\d+$/i.test(instance) && evidence.pid === id &&
+            Number.isFinite(evidence.time) && evidence.time >= created && evidence.time <= snapshotTime);
+        if (candidates.length !== 1) continue;
+        const instance = candidates[0][0];
+        const adapter = /\/node_modules\/iobroker\.([a-z0-9_-]+)\//i.exec(nodeScript(item.CommandLine))?.[1];
+        if (adapter && adapter !== instance.replace(/\.\d+$/, '').toLowerCase()) continue;
+        item.Label = instance;
     }
     const ownerOf = item => {
         const visited = new Set();
