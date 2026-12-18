@@ -11,6 +11,7 @@ const { controllerStatus } = require('../install/windows/diagWindowsSupport');
 const { compareControllerVersions } = require('../install/windows/diagWindowsSupport');
 const { parseObjectQuery } = require('../install/windows/diagWindowsSupport');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates } = require('../install/windows/diagWindowsSupport');
+const { nonStableRepositories } = require('../install/windows/diagWindowsSupport');
 
 function processInfo(id, parent, command, extra = {}) {
     return { ProcessId: id, ParentProcessId: parent, Name: 'node.exe', CommandLine: command, WorkingSetSize: 1024, CreationDate: '2026-12-13T10:00:00Z', ...extra };
@@ -221,6 +222,23 @@ test('Windows PowerShell recognizes a BOM report without an explicit input encod
     const result = spawnSync('powershell.exe', ['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')], {encoding:'utf8',windowsHide:true,timeout:10000});
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).Text,value);
+});
+
+test('repository warnings follow source URLs rather than freely chosen names or cache availability', () => {
+    const repositories = {
+        'Stable (default)': {link:'http://download.iobroker.net/sources-dist.json',json:null},
+        'Mein Repo': {link:'https://DOWNLOAD.IOBROKER.NET:443/sources-dist.json'},
+        stable: {link:'https://download.iobroker.net/sources-dist-latest.json'},
+        beta: {link:'https://example.org/repository.json'},
+        misleading: {link:'https://download.iobroker.net.example.org/sources-dist.json'},
+        local: {link:'C:/custom/repository.json'},
+        missing: {json:null},
+    };
+    assert.deepEqual(nonStableRepositories(repositories,['Stable (default)','Mein Repo']),[]);
+    assert.deepEqual(nonStableRepositories(repositories,['Stable (default)','stable','beta','misleading','local']),['stable','beta','misleading','local']);
+    assert.deepEqual(nonStableRepositories(repositories,'stable'),['stable']);
+    assert.deepEqual(nonStableRepositories(repositories,['missing','absent']),[]);
+    assert.deepEqual(nonStableRepositories(undefined,undefined),[]);
 });
 
 test('cached update assessment needs no refresh and leaves missing/prerelease versions unknown', () => {

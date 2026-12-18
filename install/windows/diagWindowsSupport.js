@@ -154,6 +154,23 @@ function portableTable(value) {
     return String(value).replace(/[─━]/g, '-').replace(/[│┃]/g, '|').replace(/[\u2500-\u257f]/g, '+');
 }
 
+// Repository display names are freely configurable; classify the source URL.
+function nonStableRepositories(repositories, active) {
+    const names = Array.isArray(active) ? active : typeof active === 'string' ? [active] : [];
+    return names.filter(name => {
+        const entry = repositories?.[name];
+        const link = typeof entry === 'string' ? entry : entry?.link ?? entry?.url;
+        // Missing metadata cannot establish a non-stable repository. The
+        // normal cache assessment separately reports unavailable data.
+        if (typeof link !== 'string' || !link.trim()) return false;
+        try {
+            const url = new URL(link);
+            return !(['http:', 'https:'].includes(url.protocol) && url.hostname === 'download.iobroker.net' &&
+                !url.port && !url.username && !url.password && url.pathname === '/sources-dist.json');
+        } catch { return true; } // Custom local files are not the official source.
+    });
+}
+
 // Repository versions outside simple stable releases are left unassessed rather
 // than guessing SemVer prerelease precedence or installation-specific policies.
 function cachedUpdates(repositories, active, installed) {
@@ -256,4 +273,4 @@ $readable = @($logs | Where-Object Available).Count
 }`;
 }
 
-module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery };
+module.exports = { belongsToRoot, selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, nonStableRepositories, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery };

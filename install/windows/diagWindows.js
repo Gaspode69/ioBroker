@@ -12,9 +12,9 @@ const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { maskLocationData } = require('./diagWindowsPrivacy');
-const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
+const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, nonStableRepositories, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-18.3';
+const VERSION = '2026-12-18.4';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -160,7 +160,9 @@ function getCachedUpdates() {
             if (version) installed[name.slice('iobroker.'.length)] = version;
         }
     } catch { /* Missing installation: leave update status unknown. */ }
-    return { ...cachedUpdates(repositories?.native?.repositories, config?.common?.activeRepo, installed), queryFailures };
+    const sources = repositories?.native?.repositories;
+    const active = config?.common?.activeRepo;
+    return { ...cachedUpdates(sources, active, installed), nonStableRepositories: nonStableRepositories(sources, active), queryFailures };
 }
 
 function npmCommand(tool, commandArgs, timeout = TIMEOUT, maxBuffer) {
@@ -810,8 +812,9 @@ async function main() {
                 `Der Starttyp des ioBroker-Dienstes ist ${localizedServiceValue(service.details.StartMode)}; nach einem Neustart startet er möglicherweise nicht automatisch.`,
             ));
         }
-        if (activeRepository && activeRepository.toLowerCase() !== 'stable') {
-            warnings.push(l(`The active repository is ${activeRepository}.`, `Das aktive Repository ist ${activeRepository}.`));
+        if (adapterUpdates.nonStableRepositories?.length) {
+            const names = adapterUpdates.nonStableRepositories.join(', ');
+            warnings.push(l(`The active repository is ${names}.`, `Das aktive Repository ist ${names}.`));
         }
         if (adminAuth === false) {
             warnings.push(l('Admin login is not enforced.', 'Die Anmeldung am Admin ist nicht erzwungen.'));

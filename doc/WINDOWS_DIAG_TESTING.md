@@ -13,7 +13,10 @@ Die vollständige Ausgabe bleibt unabhängig von der Größe des Scrollback-Puff
 Die Diagnose fragt Windows Update ab; dafür kann eine Internetverbindung erforderlich sein.
 ioBroker-Updates werden ausschließlich anhand der gespeicherten Repository-Caches bewertet. Die
 Diagnose aktualisiert diese Caches nicht und schreibt keine Admin-Update-States. Bei fehlenden
-Cache-Daten, Vorabversionen oder nicht unterstützten Versionsformaten wird die Prüfung als
+Metadaten wird aus dem frei wählbaren Repository-Namen keine Kanalwarnung abgeleitet. Das offizielle
+Stable-Repository wird anhand seiner HTTP-/HTTPS-Adresse auf `download.iobroker.net/sources-dist.json`
+erkannt, auch bei Namen wie `Stable (default)`; Beta- und eigene Quellen werden weiterhin gemeldet.
+Bei fehlenden Cache-Daten, Vorabversionen oder nicht unterstützten Versionsformaten wird die Prüfung als
 unvollständig gekennzeichnet. Bereits erkannte Updates bleiben sichtbar, beispielsweise als
 `7 erkannt; Prüfung unvollständig`. Nicht bewertete Pakete und die jeweiligen Gründe sowie fehlende
 Repository-Caches werden separat aufgeführt. Ohne erkannte Updates bleibt bei unvollständiger
@@ -133,7 +136,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.3`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18.4`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.

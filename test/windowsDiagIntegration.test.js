@@ -163,12 +163,18 @@ function New-Object {
             return ok(remote + '\\n' + 'test-local Local Controller (version: ' + version + ', hostname: test-local  , alive, uptime: 20)');
         }
         const cacheMode = process.env.IOB_DIAG_FIXTURE_CACHE;
+        const repoMode = process.env.IOB_DIAG_FIXTURE_REPO;
         if (args[1] === 'object' && ['system.config','system.repositories'].includes(args[3]) && options.timeout !== 30000) throw new Error('Cache queries need a bounded 30-second budget');
         if (args[1] === 'object' && args[3] === 'system.config') {
+            if (repoMode) return ok(JSON.stringify({common:{activeRepo:repoMode === 'mixed' ? ['Stable (default)','stable'] : repoMode === 'beta' ? 'stable' : 'Stable (default)'}}));
             if (cacheMode === 'config-timeout') return {status:null,error:Object.assign(new Error('secret'),{code:'ETIMEDOUT'}),stdout:'',stderr:'secret'};
             return ok(JSON.stringify({common:{activeRepo:'stable'}}));
         }
         if (args[1] === 'object' && args[3] === 'system.repositories') {
+            if (repoMode) return ok(JSON.stringify({native:{repositories:{
+                'Stable (default)':{link:'https://download.iobroker.net/sources-dist.json',json:null},
+                stable:{link:'https://download.iobroker.net/sources-dist-latest.json',json:null}
+            }}}));
             if (cacheMode === 'timeout') return {status:null,error:Object.assign(new Error('secret'),{code:'ETIMEDOUT'}),stdout:'',stderr:'secret'};
             if (cacheMode === 'oversized') return {status:null,error:Object.assign(new Error('secret'),{code:'ENOBUFS'}),stdout:'',stderr:'secret'};
             if (cacheMode === 'exit') return {status:3,stdout:'',stderr:'secret password/path'};
@@ -255,6 +261,18 @@ function New-Object {
     assert.match(full.stdout, /1 regular Windows update\(s\) are pending/);
 
     const summary = execute(['--summary']);
+    for (const options of [[], ['--summary']]) {
+        const renamedStable=execute(options,{IOB_DIAG_FIXTURE_REPO:'stable'});
+        assert.equal(renamedStable.status,0,renamedStable.stderr);
+        assert.doesNotMatch(renamedStable.stdout,/The active repository is/);
+        assert.match(renamedStable.stdout,/Unavailable repo caches\s*: Stable \(default\)/);
+        for (const mode of ['beta','mixed']) {
+            const beta=execute(options,{IOB_DIAG_FIXTURE_REPO:mode});
+            assert.equal(beta.status,0,beta.stderr);
+            assert.match(beta.stdout,/The active repository is stable\./);
+            assert.doesNotMatch(beta.stdout,/The active repository is Stable \(default\)/);
+        }
+    }
     assert.equal(summary.status, 0, summary.stderr);
     assert.match(summary.stdout, /npm dependency problems\s*: 1/);
     assert.match(summary.stdout, /zigbee\.0\s*: 1/);
