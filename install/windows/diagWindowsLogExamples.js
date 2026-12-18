@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 
 const isStack = text => /^(?:at\s|Caused by:|[A-Za-z]*Error(?:\s*\[[^\]]+\])?:)/.test(text.trim());
 
-function createErrorExamples({ maxGroups = 1000, maxExamples = 20, maxSources = 256, beforeRows = 3, afterRows = 5, maxLineLength = 1000, contextMs = 10000, since = -Infinity, until = Infinity, transformRow = value => value } = {}) {
+function createErrorExamples({ maxGroups = 1000, minExamples = 20, maxSources = 256, beforeRows = 3, afterRows = 5, maxLineLength = 1000, contextMs = 10000, since = Infinity, until = Infinity, transformRow = value => value } = {}) {
     const groups = new Map();
     let sources = new Map();
     let last = null;
@@ -55,7 +55,7 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 20, maxSources = 
             } else {
                 state.pending = null;
                 if (severity.toLowerCase() === 'error' && !duplicate &&
-                    ((since === -Infinity && until === Infinity) || (Number.isFinite(time) && time >= since && time <= until))) {
+                    (until === Infinity || (Number.isFinite(time) && time <= until))) {
                     // Strip only the emitting instance/PID, not numbers or paths
                     // inside the message: different causes must stay distinct.
                     const signature = createHash('sha256').update(body).digest('hex');
@@ -99,10 +99,13 @@ function createErrorExamples({ maxGroups = 1000, maxExamples = 20, maxSources = 
         },
         finish() {
             const all = [...groups.values()].sort((a, b) => (b.sample.time || 0) - (a.sample.time || 0) || b.count - a.count);
+            // The time window expands the output beyond the minimum; it does
+            // not exclude older groups needed to fill that minimum.
+            const count = Math.max(minExamples, all.filter(group => Number.isFinite(group.sample.time) && group.sample.time >= since).length);
             return {
-                examples: all.slice(0, maxExamples).map(({ sample, ...group }) => ({ ...group, ...sample, time: undefined })),
-                omitted: Math.max(0, all.length - maxExamples),
-                limited: limited || all.length > maxExamples,
+                examples: all.slice(0, count).map(({ sample, ...group }) => ({ ...group, ...sample, time: undefined })),
+                omitted: Math.max(0, all.length - count),
+                limited: limited || all.length > count,
             };
         },
     };

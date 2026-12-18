@@ -78,7 +78,7 @@ async function readLog(file, maxBytes) {
     return { content, truncated };
 }
 
-async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow, errorSince = -Infinity, errorUntil = Infinity } = {}) {
+async function analyseLogs(files, maxBytesPerFile = 32 * 1024 * 1024, { maskRow, errorSince = Infinity, errorUntil = Infinity } = {}) {
     const result = {
         errors: 0, warnings: 0, starts: 0, restarts: 0, truncated: 0, nulFiles: 0,
         analysed: 0, skipped: [], controllerVersion: null, duplicates: 0, dedupLimited: false,

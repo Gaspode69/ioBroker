@@ -13,7 +13,7 @@ const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require(
 const { analyseNpmTree } = require('./diagWindowsNpm');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-17.5';
+const VERSION = '2026-12-18';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -1260,9 +1260,9 @@ async function main() {
     }
 
     heading(l('REPRESENTATIVE LOG ERRORS', 'BEISPIELE AUS FEHLERLOGS'));
-    console.log(l('Examples and occurrence counts cover only the last 24 hours before this diagnostic run. Overall log counters above cover the entire analysed period.', 'Beispiele und ihre Häufigkeiten beziehen sich nur auf die letzten 24 Stunden vor dieser Diagnose. Die Gesamtzähler oben gelten für den gesamten analysierten Zeitraum.'));
-    console.log(l('Up to 20 distinct error messages, grouped across instances and ordered newest first; newest example per group. Context is nearby output, not proof of cause.', 'Bis zu 20 unterschiedliche Fehlermeldungen, instanzübergreifend gruppiert und neueste zuerst; jüngstes Beispiel je Gruppe. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
-    if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the last 24 hours of the analysed log samples.', 'Keine Fehlerbeispiele der letzten 24 Stunden in den untersuchten Logstichproben gefunden.'));
+    console.log(l('All error groups seen in the last 24 hours before this diagnostic run; older groups supplement the output to at least 20 when available. Occurrence counts cover the entire analysed period.', 'Alle Fehlergruppen mit Auftreten in den letzten 24 Stunden vor dieser Diagnose; bei Bedarf ergänzen ältere Gruppen auf mindestens 20, soweit vorhanden. Häufigkeiten gelten für den gesamten analysierten Zeitraum.'));
+    console.log(l('Repeated messages are grouped across instances, newest group first, with the newest example per group. Context is nearby output, not proof of cause.', 'Wiederholte Meldungen werden instanzübergreifend gruppiert, neueste Gruppe zuerst, mit dem jüngsten Beispiel je Gruppe. Kontext ist benachbarte Ausgabe, kein Ursachenbeweis.'));
+    if (!logAnalysis.errorExamples.length) console.log(l('No error examples found in the analysed log samples.', 'Keine Fehlerbeispiele in den untersuchten Logstichproben gefunden.'));
     for (const example of logAnalysis.errorExamples) {
         line(l('Occurrences / instances', 'Vorkommen / Instanzen'), `${example.count} / ${example.instances.join(', ')}${example.instancesOmitted ? ', ...' : ''}`);
         line(l('Example from', 'Beispiel aus'), example.file);
@@ -1272,7 +1272,7 @@ async function main() {
         console.log('');
     }
     if (logAnalysis.errorExamplesOmitted) line(l('Additional error groups not shown', 'Weitere nicht angezeigte Fehlergruppen'), logAnalysis.errorExamplesOmitted);
-    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited: up to 20 examples, 1000 stored groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug begrenzt: bis zu 20 Beispiele, 1000 gespeicherte Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
+    if (logAnalysis.errorExamplesLimited) console.log(l('Error excerpt limited by selection or resource bounds: 1000 stored groups, 256 context sources per file, 3 preceding lines, 5 following stack lines and 1000 characters per line.', 'Fehlerauszug durch Auswahl oder Ressourcengrenzen begrenzt: 1000 gespeicherte Gruppen, 256 Kontextquellen je Datei, 3 vorherige Zeilen, 5 folgende Stackzeilen und 1000 Zeichen je Zeile.'));
 
     heading(text.logTail);
     console.log(l('Newest timestamped entries across analysed log samples, including preceding files when needed; independent of the 24-hour example window.', 'Jüngste Einträge mit Zeitstempel aus den analysierten Logstichproben, bei Bedarf auch aus vorherigen Dateien; unabhängig vom 24-Stunden-Fenster der Beispiele.'));

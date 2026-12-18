@@ -132,7 +132,7 @@ Danach wieder in das ioBroker-Installationsverzeichnis wechseln und die Diagnose
 ## Ergebnisse und Datenschutz
 
 Die Ausgabe enthält unter `diag version` eine eigene datumsbasierte Skriptversion, unabhängig von
-der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-17.5`.
+der Installer- oder js-controller-Version. Der aktuelle Stand ist `2026-12-18`.
 Bitte diese Angabe bei Rückmeldungen mit angeben.
 
 Die als laufend angezeigte Controller-Version ist ausdrücklich als Host-Angabe gekennzeichnet.
@@ -200,14 +200,15 @@ datierte Einträge über Dateigrenzen hinweg. Gleichzeitige Wiederholungen inner
 bleiben erhalten. Speicherlimits für Deduplizierung und Ereignisse werden bei Erreichen angezeigt.
 Compact-Instanzstarts ohne eigenen Prozess sind keine Prozessstartmeldungen.
 
-Die Vollausgabe enthält zusätzlich bis zu zwanzig unterschiedliche Fehlermeldungen aus den letzten
-24 Stunden vor Beginn der Loganalyse. Wiederholungen derselben Meldung werden instanzübergreifend
-gruppiert und mit dem jüngsten Beispiel samt Dateiname und Zeitstempel angezeigt, neueste Gruppe
-zuerst. Auch die Häufigkeiten dieser Beispiele beziehen sich auf das 24-Stunden-Fenster. Fehler ohne
-auswertbaren Zeitstempel oder mit zukünftigem Zeitstempel werden nicht als Beispiele ausgewählt.
-Sind keine aktuellen Fehler enthalten, wird das ausdrücklich angezeigt; ältere Beispiele rücken
-nicht nach. Die Anzahl gespeicherter, aber nicht angezeigter Fehlergruppen wird genannt.
-Die Gesamtzähler bleiben über den gesamten analysierten Zeitraum erhalten.
+Die Vollausgabe enthält alle gespeicherten Fehlergruppen, die in den letzten 24 Stunden vor Beginn
+der Loganalyse aufgetreten sind. Sind das weniger als zwanzig Gruppen, ergänzen die jüngsten älteren
+Gruppen auf zwanzig, soweit vorhanden. Auch bei mehr als zwanzig aktuellen Gruppen werden alle
+angezeigt, innerhalb der unten genannten Ressourcen- und Lesegrenzen. Wiederholungen derselben
+Meldung werden instanzübergreifend gruppiert und mit dem jüngsten Beispiel samt Dateiname und
+Zeitstempel angezeigt, neueste Gruppe zuerst. Die Häufigkeiten und Gesamtzähler gelten für den
+gesamten analysierten Zeitraum. Fehler ohne auswertbaren Zeitstempel oder mit zukünftigem
+Zeitstempel werden nicht als Beispiele ausgewählt. Die Anzahl gespeicherter, aber nicht angezeigter
+Fehlergruppen wird genannt. Sind keine Fehlerbeispiele vorhanden, wird das ausdrücklich angezeigt.
 Für die Gruppierung wird der Absender mit PID entfernt; unterschiedliche Zahlen oder Pfade innerhalb
 einer Fehlermeldung bleiben unterscheidbar. Höchstens fünf betroffene Instanzen werden je Gruppe genannt.
 

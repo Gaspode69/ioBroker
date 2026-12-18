@@ -215,7 +215,7 @@ test('overlapping files do not duplicate error examples and process/file boundar
 });
 
 test('error excerpts bound groups, output, context and line length without changing error counts', async t => {
-    const collector=createErrorExamples({maxGroups:2,maxExamples:1,maxLineLength:50,afterRows:1});
+    const collector=createErrorExamples({maxGroups:2,minExamples:1,maxLineLength:50,afterRows:1});
     collector.startFile('test.log');
     const add=(message,time)=>collector.addEntry({row:'x'.repeat(100)+message,severity:'error',message:`web.0 (1) ${message}`,time,timestamp:String(time)});
     add('failure A',1);collector.addContinuation('    at first (x.js:1:1)');collector.addContinuation('    at second (x.js:2:1)');
@@ -266,7 +266,7 @@ test('error groups are ordered newest first regardless of frequency, source or i
     assert.equal(collector.finish().omitted, 5);
 });
 
-test('24-hour error examples exclude stale, future and undated errors without altering totals', async t => {
+test('error examples include older groups to fill the minimum and exclude future and undated errors', async t => {
     const dir = fixture(t), file = path.join(dir, 'iobroker.current.log');
     const end = Date.parse('2026-12-17T20:00:00');
     const start = end - 24 * 60 * 60 * 1000;
@@ -282,12 +282,39 @@ test('24-hour error examples exclude stale, future and undated errors without al
     assert.equal(result.errors, 5);
     assert.equal(result.errorExamples.length, 2);
     assert.match(result.errorExamples[0].error, /newest failure/);
-    assert.equal(result.errorExamples[1].count, 1);
+    assert.equal(result.errorExamples[1].count, 2);
     assert.ok(result.errorExamples[1].before.some(row => row.includes('nearby cause')));
-    const empty = await analyseLogs([file], undefined, { errorSince: end + 1, errorUntil: end + 2 });
-    assert.equal(empty.errors, 5);
-    assert.equal(empty.errorExamples.length, 1);
-    assert.deepEqual((await analyseLogs([file], undefined, {errorSince:end+2,errorUntil:end+3})).errorExamples, []);
+    const older = await analyseLogs([file], undefined, { errorSince: end + 2, errorUntil: end + 3 });
+    assert.equal(older.errors, 5);
+    assert.equal(older.errorExamples.length, 3);
+    assert.match(older.errorExamples[0].error, /future failure/);
+});
+
+test('selection shows at least 20 groups and every group from the last 24 hours, newest first', () => {
+    const until = Date.parse('2026-12-18T12:00:00');
+    const since = until - 86400000;
+    for (const recentCount of [0, 5, 20, 25]) {
+        for (const reverse of [false, true]) {
+            const collector = createErrorExamples({since, until});
+            collector.startFile('selection.log');
+            const entries = Array.from({length:35}, (_, index) => {
+                const time = index < recentCount ? since + index : since - 1 - index;
+                return {row:`failure ${index}`,severity:'error',message:`web.0 (1) failure ${index}`,time,timestamp:String(time)};
+            });
+            // The exact window boundary is included; an older occurrence of
+            // the same group affects its count, not the number of examples.
+            entries.push({...entries[0],time:since-100000,timestamp:'older repetition'});
+            for (const entry of reverse ? entries.reverse() : entries) collector.addEntry(entry);
+            const result = collector.finish();
+            const expected = [...new Set(entries.map(entry => entry.row))].sort((a,b) => {
+                const latest = row => Math.max(...entries.filter(entry => entry.row === row).map(entry => entry.time));
+                return latest(b) - latest(a);
+            }).slice(0, Math.max(20,recentCount));
+            assert.deepEqual(result.examples.map(example => example.error),expected);
+            assert.equal(result.omitted,35-Math.max(20,recentCount));
+            assert.equal(result.examples.find(example => example.error==='failure 0').count,2);
+        }
+    }
 });
 
 test('last 25 log lines span rotated and gzip files, exclude overlaps and retain final lines and stacks', async t => {
