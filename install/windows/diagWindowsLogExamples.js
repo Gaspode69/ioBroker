@@ -36,9 +36,13 @@ function createErrorExamples({ maxGroups = 1000, minExamples = 20, maxSources = 
             sequence++;
             const adapter = /^([a-z][a-z0-9_-]*\.\d+)(?:\s+\((\d+)\))?\s+(.+)$/i.exec(message);
             const host = /^host\.([^\s]+)\s+(.+)$/i.exec(message);
+            const forwarded = host && /^Caught by controller\[(\d+)\]:\s*(.*)$/i.exec(host[2]);
             const instance = adapter ? adapter[1] : host ? 'host' : 'other';
-            const key = adapter ? `${adapter[1]}:${adapter[2] || ''}` : host ? `host:${host[1]}` : 'other';
-            const body = adapter ? adapter[3] : host ? host[2] : message;
+            const key = adapter ? `${adapter[1]}:${adapter[2] || ''}` : host ? `host:${host[1]}${forwarded ? `:caught:${forwarded[1]}` : ''}` : 'other';
+            // The controller forwards stderr with its own prefix on every
+            // line. Inspect the payload for stack syntax, retaining full rows
+            // for display and separating forwarded streams from host messages.
+            const body = adapter ? adapter[3] : forwarded ? forwarded[2] : host ? host[2] : message;
             let state = sources.get(key);
             if (!state) {
                 if (sources.size >= maxSources) { sources.delete(sources.keys().next().value); limited = true; }

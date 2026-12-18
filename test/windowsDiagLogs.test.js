@@ -333,6 +333,32 @@ test('last 25 log lines span rotated and gzip files, exclude overlaps and retain
     }
 });
 
+test('controller-forwarded errors and stack frames stay with their own stream and file', () => {
+    const collector = createErrorExamples();
+    collector.startFile('forwarded.log');
+    let time = 0;
+    const add = message => collector.addEntry({row:message,severity:'error',message,time:++time,timestamp:String(time)});
+    add('host.test Caught by controller[1]: This error originated in an async function. The promise rejected with the reason:');
+    add('host.test Caught by controller[1]: Error: DB closed');
+    add('host.test Caught by controller[2]: independent failure');
+    add('host.test ordinary host failure');
+    add('host.test Caught by controller[1]:     at EventEmitter.sendCommand (Redis.js:344:28)');
+    add('host.test Caught by controller[1]:     at StateRedisClient.setState (states.ts:1001:32)');
+    let result = collector.finish();
+    assert.equal(result.examples.length, 3);
+    const original = result.examples.find(example => example.error.includes('This error originated'));
+    assert.equal(original.count, 1);
+    assert.equal(original.after.length, 3);
+    assert.ok(original.after[0].includes('Error: DB closed'));
+    assert.ok(original.after[2].includes('StateRedisClient.setState'));
+    assert.ok(!original.after.some(row => /independent|ordinary/.test(row)));
+    collector.startFile('different.log');
+    add('host.test Caught by controller[1]:     at orphan (other.js:1:1)');
+    result = collector.finish();
+    assert.equal(result.examples.length, 4);
+    assert.equal(original.after.length, 3);
+});
+
 test('error examples transform complete rows before truncation, preserving address masking', () => {
     const collector=createErrorExamples({maxLineLength:50,transformRow:row=>row.replace('2001:db8:0:1:2:3:4:5','<IPv6>')});
     collector.startFile('test.log');

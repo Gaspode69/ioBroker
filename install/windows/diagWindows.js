@@ -11,9 +11,10 @@ const { format } = require('node:util');
 const { isIP } = require('node:net');
 const { getLogFiles: findLogFiles, analyseLogs, classifyRapidStarts } = require('./diagWindowsLogs');
 const { analyseNpmTree } = require('./diagWindowsNpm');
+const { maskLocationData } = require('./diagWindowsPrivacy');
 const { selectIobProcesses, pagefileDescription, portableTable, cachedUpdates, windowsEventScript, controllerStatus, compareControllerVersions, parseObjectQuery } = require('./diagWindowsSupport');
 
-const VERSION = '2026-12-18';
+const VERSION = '2026-12-18.1';
 const TIMEOUT = 15000;
 const STATUS_TIMEOUT = 30000;
 const CACHE_QUERY_TIMEOUT = 30000;
@@ -205,6 +206,7 @@ function mask(value) {
     if (unmasked) {
         return result;
     }
+    result = maskLocationData(result);
     result = result.replace(/[0-9a-f:.]+(?:%[0-9a-z_.~-]+)?/gi, candidate => {
         const address = candidate.replace(/\.+$/, '');
         if (isIP(address.split('%')[0]) !== 6 || address === '::' || address === '::1') return candidate;
@@ -1014,8 +1016,8 @@ async function main() {
         : 'The complete output can be copied into a support request.');
     if (!unmasked) {
         console.log(german
-            ? 'IP- und MAC-Adressen werden maskiert. Fuer Klartext: iob diag --unmask'
-            : 'IP and MAC addresses are masked. For plain text: iob diag --unmask');
+            ? 'IP-/MAC-Adressen, erkannte Standortwerte und Google-Standort-Nutzerkennungen werden maskiert. Fuer Klartext: iob diag --unmask'
+            : 'IP/MAC addresses, recognized location values and Google location user IDs are masked. For plain text: iob diag --unmask');
     }
     console.log('\n```text');
     line('diag version', VERSION);
